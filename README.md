@@ -25,7 +25,7 @@ npm run start:dev
 ## Team
 | Role | Member |
 |---|---|
-| A Requirements | |
+| A Requirements | SaifElden Mohamed |
 | B DevOps | Mohamed Ibrahim |
-| C Domain and architecture | |
-| D Payment flow and delivery | |
+| C Domain and architecture | Ahmed Mohamed Saed |
+| D Payment flow and delivery | Sare Emad |
