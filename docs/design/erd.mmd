@@ -1,0 +1,239 @@
+erDiagram
+    users {
+        bigint id PK
+        varchar name
+        varchar phone UK
+        varchar password_hash
+        varchar role "CUSTOMER, AGENT, SUPPORT, ADMIN"
+        varchar verification_level "BASIC, VERIFIED"
+        timestamp blocked_until "nullable"
+        varchar blocked_reason "nullable"
+        timestamp created_at
+    }
+
+    wallets {
+        bigint id PK
+        bigint user_id FK, UK
+        varchar currency "EGP"
+        timestamp created_at
+    }
+
+    ledger_entries {
+        bigint id PK
+        bigint wallet_id FK
+        bigint payment_id FK "nullable (top-ups have no payment)"
+        bigint hold_id FK "nullable"
+        varchar bucket "AVAILABLE, HELD"
+        decimal amount "DECIMAL(18,2), signed"
+        varchar entry_type "TOP_UP, HOLD, CHARGE, RELEASE, FEE, COMMISSION, REFUND"
+        timestamp created_at
+    }
+
+    holds {
+        bigint id PK
+        bigint wallet_id FK
+        bigint payment_id FK, UK
+        decimal amount "DECIMAL(18,2)"
+        varchar status "ACTIVE, RELEASED, CAPTURED"
+        timestamp created_at
+        timestamp released_at "nullable"
+    }
+
+    billers {
+        bigint id PK
+        varchar name UK
+        varchar integration_style "REST, SOAP, ASYNC_CALLBACK, BATCH_CSV"
+        boolean is_active
+        timestamp created_at
+    }
+
+    services {
+        bigint id PK
+        bigint biller_id FK
+        varchar name
+        varchar bill_type "ELECTRICITY, WATER, MOBILE, INTERNET"
+        varchar input_rules "required fields, format, length"
+        decimal min_amount "DECIMAL(18,2)"
+        decimal max_amount "DECIMAL(18,2)"
+        boolean is_active
+    }
+
+    fee_rules {
+        bigint id PK
+        bigint service_id FK
+        varchar rule_type "FIXED, PERCENTAGE, TIERED"
+        decimal fixed_amount "DECIMAL(18,2)"
+        decimal percentage "DECIMAL(5,4)"
+        decimal min_fee "DECIMAL(18,2)"
+        boolean is_active
+    }
+
+    fee_tiers {
+        bigint id PK
+        bigint fee_rule_id FK
+        decimal up_to "DECIMAL(18,2)"
+        decimal fee "DECIMAL(18,2)"
+    }
+
+    promotions {
+        bigint id PK
+        bigint biller_id FK
+        boolean is_active
+        timestamp start_date
+        timestamp end_date
+    }
+
+    bill_inquiries {
+        bigint id PK
+        bigint user_id FK
+        bigint service_id FK
+        varchar customer_reference "meter or phone number"
+        decimal amount "DECIMAL(18,2)"
+        decimal locked_fee "DECIMAL(18,2)"
+        timestamp expires_at
+        timestamp created_at
+    }
+
+    payments {
+        bigint id PK
+        varchar reference UK
+        varchar state "Initiated, FundsHeld, SentToBiller, Completed, Failed, Unknown, Rejected, Refunded"
+        decimal amount "DECIMAL(18,2)"
+        decimal fee "DECIMAL(18,2)"
+        decimal total "DECIMAL(18,2)"
+        varchar rejection_reason "nullable"
+        varchar failure_reason "nullable"
+        bigint user_id FK
+        bigint agent_id FK "nullable, must reference user with role AGENT"
+        bigint service_id FK
+        bigint bill_inquiry_id FK "NOT NULL"
+        timestamp created_at
+    }
+
+    payment_transitions {
+        bigint id PK
+        bigint payment_id FK
+        varchar from_state "Initiated, FundsHeld, SentToBiller, Completed, Failed, Unknown, Rejected, Refunded"
+        varchar to_state "Initiated, FundsHeld, SentToBiller, Completed, Failed, Unknown, Rejected, Refunded"
+        timestamp occurred_at
+    }
+
+    idempotency_keys {
+        bigint id PK
+        bigint user_id FK
+        varchar idempotency_key "composite UK with user_id"
+        varchar request_hash
+        bigint payment_id FK, UK
+        timestamp expires_at
+        timestamp created_at
+    }
+
+    commissions {
+        bigint id PK
+        bigint payment_id FK, UK
+        bigint agent_id FK "must reference user with role AGENT"
+        bigint ledger_entry_id FK, UK
+        decimal amount "DECIMAL(18,2)"
+        timestamp created_at
+    }
+
+    refund_requests {
+        bigint id PK
+        bigint payment_id FK "payment stays Completed"
+        bigint requested_by FK
+        bigint decided_by FK "nullable until decided"
+        varchar status "REQUESTED, APPROVED, REJECTED"
+        varchar reason
+        timestamp created_at
+        timestamp decided_at "nullable"
+    }
+
+    notifications {
+        bigint id PK
+        bigint payment_id FK
+        bigint user_id FK
+        varchar channel "SMS, EMAIL, PUSH"
+        varchar status "PENDING, SENT, FAILED, UNDELIVERED"
+        int retry_count
+        timestamp sent_at "nullable"
+        timestamp created_at
+    }
+
+    settlement_files {
+        bigint id PK
+        bigint biller_id FK
+        varchar file_name UK
+        date settlement_date
+        varchar status "RECEIVED, PROCESSED"
+        timestamp received_at
+        timestamp created_at
+    }
+
+    reconciliation_records {
+        bigint id PK
+        bigint settlement_file_id FK
+        bigint payment_id FK "nullable (biller payment PayLink does not have)"
+        varchar result "MATCH, MISMATCH"
+        varchar notes
+        timestamp created_at
+    }
+
+    audit_log {
+        bigint id PK
+        bigint actor_id FK "nullable for system actions"
+        varchar action
+        varchar entity_type
+        varchar entity_id
+        varchar reason
+        timestamp occurred_at
+    }
+
+    system_config {
+        bigint id PK
+        varchar config_key UK
+        varchar config_value
+        bigint updated_by FK "nullable for seeded values"
+        timestamp updated_at
+    }
+
+    users ||--|| wallets : "owns_wallet"
+    users ||--o{ payments : "initiates_payment"
+    users |o--o{ payments : "handles_as_agent"
+    users ||--o{ bill_inquiries : "requests_inquiry"
+    users ||--o{ idempotency_keys : "owns_key"
+    users ||--o{ refund_requests : "requests_refund"
+    users |o--o{ refund_requests : "decides_refund"
+    users ||--o{ commissions : "earns_commission"
+    users ||--o{ notifications : "receives_notification"
+    users |o--o{ audit_log : "logs_action"
+    users |o--o{ system_config : "updates_config"
+
+    wallets ||--o{ ledger_entries : "posts_entry"
+    wallets ||--o{ holds : "places_hold"
+
+    holds |o--|{ ledger_entries : "records_hold_entry"
+
+    billers ||--|{ services : "offers_service"
+    billers ||--o{ promotions : "runs_promotion"
+    billers ||--o{ settlement_files : "delivers_file"
+
+    services ||--o{ fee_rules : "applies_rule"
+    services ||--o{ bill_inquiries : "queried_by"
+    services ||--o{ payments : "paid_for"
+
+    fee_rules ||--o{ fee_tiers : "has_tier"
+
+    bill_inquiries ||--o| payments : "produces_payment"
+
+    payments ||--|| idempotency_keys : "uses_key"
+    payments ||--o| holds : "reserves_funds"
+    payments |o--o{ ledger_entries : "links_entry"
+    payments ||--|{ payment_transitions : "records_transition"
+    payments |o--o| commissions : "generates_commission"
+    payments ||--o{ refund_requests : "has_refund_request"
+    payments ||--o{ notifications : "triggers_notification"
+    payments |o--o{ reconciliation_records : "reconciled_in"
+
+    ledger_entries ||--o| commissions : "credits_commission"
+
+    settlement_files ||--o{ reconciliation_records : "has_record"
