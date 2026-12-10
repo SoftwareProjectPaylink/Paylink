@@ -41,6 +41,15 @@ app.post('/payments', (req, res) => {
     res.status(result.code).json( result.body );
 });
 
+app.get('/payments/:reference', (req, res) => {
+    const reference = req.params.reference;
+    const payment = payments.get(reference);
+    if(payment){
+        return res.status(200).json({ status: payment.body.status });
+    }
+    return res.status(404).json({status: 'NOT_FOUND'});
+});
+
 app.listen(PORT,
     () => console.log(`mock-electroco is listening on port ${PORT}`));
 
