@@ -1,0 +1,88 @@
+# Mock biller contracts (Sara)
+
+The written agreement between the three fake billers (mocks), the translators (adapters) and the tests.
+
+## 1. Overview
+
+| Biller    | Style                    | Compose service | Port | Speed                              |
+|-----------|--------------------------|-----------------|------|------------------------------------|
+| ElectroCo | REST, JSON               | mock-electroco  | 4001 | Under 1 second                     |
+| AquaCo    | XML over HTTP            | mock-aquaco     | 4002 | 2 to 4 seconds                     |
+| TopUpNet  | REST, JSON, asynchronous | mock-topupnet   | 4003 | Instant "accepted", callback later |
+
+General rules:
+
+- Each mock is a small Node.js server in its own container.
+- Every payment is identified by the PayLink `reference`.
+- Paying the same `reference` twice returns the same result, so there is never a double payment.
+
+## 2. ElectroCo (REST, JSON)
+
+Amounts are JSON numbers in pounds (v1).
+
+| Action  | Request                                             | Success answer                                    | Error answer                           |
+|---------|-----------------------------------------------------|---------------------------------------------------|----------------------------------------|
+| Inquiry | `GET /bills/{meterNumber}`                          | `200` `{meterNumber, amount}`                     | `404` `{errorCode: "METER_NOT_FOUND"}` |
+| Pay     | `POST /payments` `{meterNumber, amount, reference}` | `200` `{status: "PAID", transactionId}`           | `422` `{status: "REFUSED", errorCode}` |
+| Status  | `GET /payments/{reference}`                         | `200` `{status: "PAID"}` or `{status: "REFUSED"}` | `404` `{status: "NOT_FOUND"}`          |
+
+## 3. AquaCo (XML over HTTP)
+
+One address for everything: `POST /service`. The first XML element is the operation name.
+
+| Action  | Request (operation and elements)                      | Success answer               | Error answer           |
+|---------|-------------------------------------------------------|------------------------------|------------------------|
+| Inquiry | `GetBill`: `AccountNo`                                | `BillAmount`                 | `ErrorCode`            |
+| Pay     | `PayBill`: `AccountNo`, `PaymentAmount`, `PaymentRef` | `Result` = `OK`, `ReceiptNo` | `ErrorCode`            |
+| Status  | `GetPaymentStatus`: `PaymentRef`                      | `Result` = `OK` or `FAILED`  | `Result` = `NOT_FOUND` |
+
+Error codes:
+
+| Code   | Meaning                       | When it happens                         |
+|--------|-------------------------------|-----------------------------------------|
+| `E101` | Account not found             | Unknown `AccountNo`                     |
+| `E102` | Payment above the bill amount | `PaymentAmount` is larger than the bill |
+| `E103` | Service suspended             | Injected with `refuseWith` (section 5)  |
+
+## 4. TopUpNet (REST, JSON, asynchronous)
+
+There is no bill to look up, so the inquiry only checks that the phone number is valid.
+A top-up that is refused is reported later through the callback, so it has no immediate error answer.
+
+| Action                 | Request                                                  | Success answer                                         | Error answer                  |
+|------------------------|----------------------------------------------------------|--------------------------------------------------------|-------------------------------|
+| Inquiry (check number) | `GET /subscribers/{phone}`                               | `200` `{valid: true}`                                  | `404` `{valid: false}`        |
+| Top up                 | `POST /topups` `{phone, amount, reference, callbackUrl}` | `202` `{status: "ACCEPTED", topupId}`                  | None (see callback)           |
+| Status                 | `GET /topups/{reference}`                                | `200` `{status: "PENDING"}`, `"SUCCESS"` or `"FAILED"` | `404` `{status: "NOT_FOUND"}` |
+
+Callback (the mock calls PayLink later):
+
+| Direction       | Request                                                                          | Expected answer |
+|-----------------|----------------------------------------------------------------------------------|-----------------|
+| Mock to PayLink | `POST {callbackUrl}` `{reference, status, reasonCode}` with header `X-Signature` | `200`           |
+
+- `status` is `"success"` or `"failed"`. `reasonCode` is only sent when `failed`.
+- `X-Signature` is a secret shared by TopUpNet and PayLink, kept in configuration (FR-33).
+
+## 5. Failure injection (same on all three mocks)
+
+Control addresses:
+
+| Request                           | What it does                  |
+|-----------------------------------|-------------------------------|
+| `POST /_control` with a JSON body | Changes the settings below    |
+| `GET /_control`                   | Shows the current settings    |
+| `POST /_control/reset`            | Goes back to normal behaviour |
+
+Settings:
+
+| Setting           | Meaning                                         | Applies to        | Used for                       |
+|-------------------|-------------------------------------------------|-------------------|--------------------------------|
+| `delayMs`         | Wait this many milliseconds before answering    | All three         | Hard case 2 (ElectroCo, 12000) |
+| `refuseWith`      | Answer every payment with this error code       | ElectroCo, AquaCo | Hard case 3 (AquaCo)           |
+| `callbackResult`  | `success` or `failed`                           | TopUpNet          | FR-14                          |
+| `callbackDelayMs` | Wait this many milliseconds before calling back | TopUpNet          | Demo and tests                 |
+| `callbackTimes`   | How many times to send the callback             | TopUpNet          | Hard case 6 (value 2)          |
+| `noCallback`      | Never call back                                 | TopUpNet          | Payments that become Unknown   |
+
+A full outage is made by stopping the container: `docker compose stop mock-electroco` (NFR-4).
