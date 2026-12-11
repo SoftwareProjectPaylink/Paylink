@@ -9,7 +9,10 @@
     "lint": "eslint \"src/**/*.ts\"",
     "test": "jest",
     "test:cov": "jest --coverage",
-    "test:int": "jest --config test/jest-int.json --runInBand"
+    "test:int": "jest --config test/jest-int.json --runInBand",
+    "migrate:up": "node-pg-migrate up -m migrations",
+    "migrate:down": "node-pg-migrate down -m migrations",
+    "migrate:create": "node-pg-migrate create -j sql -m migrations"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.15",
