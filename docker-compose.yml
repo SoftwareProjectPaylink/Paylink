@@ -5,6 +5,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-paylink}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-paylink_dev}
       POSTGRES_DB: ${POSTGRES_DB:-paylink}
+    ports:
+      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
