@@ -38,11 +38,26 @@ One address for everything: `POST /service`. The first XML element is the operat
 
 Error codes:
 
-| Code   | Meaning                       | When it happens                         |
-|--------|-------------------------------|-----------------------------------------|
-| `E101` | Account not found             | Unknown `AccountNo`                     |
-| `E102` | Payment above the bill amount | `PaymentAmount` is larger than the bill |
-| `E103` | Service suspended             | Injected with `refuseWith` (section 5)  |
+| Code   | Meaning                       | When it happens                                                                                          |
+|--------|-------------------------------|----------------------------------------------------------------------------------------------------------|
+| `E100` | Unknown operation             | The first element is not `GetBill`, `PayBill` or `GetPaymentStatus`                                      |
+| `E101` | Account not found             | Unknown `AccountNo`                                                                                      |
+| `E102` | Payment above the bill amount | `PaymentAmount` is larger than the bill                                                                  |
+| `E103` | Service suspended             | Injected with `refuseWith` (section 5)                                                                   |
+| `E104` | Invalid request               | A required element is missing (`AccountNo` or `PaymentRef`), or `PaymentAmount` is not a positive number |
+
+### AquaCo answer format
+
+- Every answer has HTTP status `200`. Errors are reported inside the XML body (SOAP style).
+- Every answer has the root element `<AquaResponse>` and content type `text/xml`.
+- Amounts are decimal text with two digits, such as `85.50`.
+- `Result` = `OK` means the payment was paid. `FAILED` means it was refused.
+- A repeated `PaymentRef` returns the same answer, so there is never a double payment.
+- Examples:
+  - `<AquaResponse><BillAmount>85.50</BillAmount></AquaResponse>`
+  - `<AquaResponse><ErrorCode>E101</ErrorCode></AquaResponse>`
+  - `<AquaResponse><Result>OK</Result><ReceiptNo>AQ-1</ReceiptNo></AquaResponse>`
+- Speed: every answer waits a random time between 2000 and 4000 milliseconds, unless `delayMs` is set. Then it waits exactly that long. `delayMs` is `null` by default, which means "normal slow".
 
 ## 4. TopUpNet (REST, JSON, asynchronous)
 
@@ -68,21 +83,21 @@ Callback (the mock calls PayLink later):
 
 Control addresses:
 
-| Request                           | What it does                  |
-|-----------------------------------|-------------------------------|
-| `POST /_control` with a JSON body | Changes the settings below    |
-| `GET /_control`                   | Shows the current settings    |
-| `POST /_control/reset`            | Goes back to normal behaviour |
+| Request                           | What it does                                           |
+|-----------------------------------|--------------------------------------------------------|
+| `POST /_control` with a JSON body | Changes the settings below                             |
+| `GET /_control`                   | Shows the current settings                             |
+| `POST /_control/reset`            | Goes back to normal behaviour and forgets all payments |
 
 Settings:
 
-| Setting           | Meaning                                         | Applies to        | Used for                       |
-|-------------------|-------------------------------------------------|-------------------|--------------------------------|
-| `delayMs`         | Wait this many milliseconds before answering    | All three         | Hard case 2 (ElectroCo, 12000) |
-| `refuseWith`      | Answer every payment with this error code       | ElectroCo, AquaCo | Hard case 3 (AquaCo)           |
-| `callbackResult`  | `success` or `failed`                           | TopUpNet          | FR-14                          |
-| `callbackDelayMs` | Wait this many milliseconds before calling back | TopUpNet          | Demo and tests                 |
-| `callbackTimes`   | How many times to send the callback             | TopUpNet          | Hard case 6 (value 2)          |
-| `noCallback`      | Never call back                                 | TopUpNet          | Payments that become Unknown   |
+| Setting           | Meaning                                                                            | Applies to        | Used for                       |
+|-------------------|------------------------------------------------------------------------------------|-------------------|--------------------------------|
+| `delayMs`         | Wait this many milliseconds before answering (AquaCo default: random 2000 to 4000) | All three         | Hard case 2 (ElectroCo, 12000) |
+| `refuseWith`      | Answer every payment with this error code                                          | ElectroCo, AquaCo | Hard case 3 (AquaCo)           |
+| `callbackResult`  | `success` or `failed`                                                              | TopUpNet          | FR-14                          |
+| `callbackDelayMs` | Wait this many milliseconds before calling back                                    | TopUpNet          | Demo and tests                 |
+| `callbackTimes`   | How many times to send the callback                                                | TopUpNet          | Hard case 6 (value 2)          |
+| `noCallback`      | Never call back                                                                    | TopUpNet          | Payments that become Unknown   |
 
 A full outage is made by stopping the container: `docker compose stop mock-electroco` (NFR-4).
