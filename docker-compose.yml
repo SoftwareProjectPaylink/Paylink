@@ -48,6 +48,19 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  mock-topupnet:
+    build: ./mocks/topupnet
+    environment:
+      CALLBACK_SECRET: dev-secret
+      PORT: 4003
+    ports:
+      - "4003:4003"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4003/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
       
 volumes:
   pgdata:

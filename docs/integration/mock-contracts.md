@@ -62,13 +62,13 @@ Error codes:
 ## 4. TopUpNet (REST, JSON, asynchronous)
 
 There is no bill to look up, so the inquiry only checks that the phone number is valid.
-A top-up that is refused is reported later through the callback, so it has no immediate error answer.
+A top-up that is refused is reported later through the callback. The only immediate error is a malformed request (a required field is missing).
 
-| Action                 | Request                                                  | Success answer                                         | Error answer                  |
-|------------------------|----------------------------------------------------------|--------------------------------------------------------|-------------------------------|
-| Inquiry (check number) | `GET /subscribers/{phone}`                               | `200` `{valid: true}`                                  | `404` `{valid: false}`        |
-| Top up                 | `POST /topups` `{phone, amount, reference, callbackUrl}` | `202` `{status: "ACCEPTED", topupId}`                  | None (see callback)           |
-| Status                 | `GET /topups/{reference}`                                | `200` `{status: "PENDING"}`, `"SUCCESS"` or `"FAILED"` | `404` `{status: "NOT_FOUND"}` |
+| Action                 | Request                                                  | Success answer                                         | Error answer                                                                    |
+|------------------------|----------------------------------------------------------|--------------------------------------------------------|---------------------------------------------------------------------------------|
+| Inquiry (check number) | `GET /subscribers/{phone}`                               | `200` `{valid: true}`                                  | `404` `{valid: false}`                                                          |
+| Top up                 | `POST /topups` `{phone, amount, reference, callbackUrl}` | `202` `{status: "ACCEPTED", topupId}`                  | `422` `{status: "REFUSED", errorCode: "INVALID_REQUEST"}` if a field is missing |
+| Status                 | `GET /topups/{reference}`                                | `200` `{status: "PENDING"}`, `"SUCCESS"` or `"FAILED"` | `404` `{status: "NOT_FOUND"}`                                                   |
 
 Callback (the mock calls PayLink later):
 
@@ -76,8 +76,11 @@ Callback (the mock calls PayLink later):
 |-----------------|----------------------------------------------------------------------------------|-----------------|
 | Mock to PayLink | `POST {callbackUrl}` `{reference, status, reasonCode}` with header `X-Signature` | `200`           |
 
-- `status` is `"success"` or `"failed"`. `reasonCode` is only sent when `failed`.
-- `X-Signature` is a secret shared by TopUpNet and PayLink, kept in configuration (FR-33).
+- `status` is `"success"` or `"failed"` (lowercase here, but uppercase on the status endpoint).
+- `reasonCode` is `null` when `success`. When `failed` it is `INVALID_PHONE` (unknown phone) or `REFUSED` (`callbackResult` is `failed`).
+- `X-Signature` is the HMAC-SHA256 of the exact JSON text of the body, written in hex, made with a secret shared by TopUpNet and PayLink. The secret is kept in configuration (`CALLBACK_SECRET`, default `dev-secret`) on both sides (FR-33).
+- A repeated `reference` returns the same `202` and never starts a second callback.
+- A malformed request (`422`) is not stored and has no callback.
 
 ## 5. Failure injection (same on all three mocks)
 
@@ -99,5 +102,7 @@ Settings:
 | `callbackDelayMs` | Wait this many milliseconds before calling back                                    | TopUpNet          | Demo and tests                 |
 | `callbackTimes`   | How many times to send the callback                                                | TopUpNet          | Hard case 6 (value 2)          |
 | `noCallback`      | Never call back                                                                    | TopUpNet          | Payments that become Unknown   |
+
+TopUpNet defaults: `callbackResult` = `success`, `callbackDelayMs` = 2000, `callbackTimes` = 1, `noCallback` = false.
 
 A full outage is made by stopping the container: `docker compose stop mock-electroco` (NFR-4).
