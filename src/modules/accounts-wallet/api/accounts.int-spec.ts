@@ -82,6 +82,8 @@ describe('Accounts API (PostgreSQL)', () => {
   });
 
   const cash = (s: string) => new Decimal(s);
+  const failed = { paymentState: 'Failed' as const, reason: 'Biller confirmed failure' };
+  const approved = () => ({ paymentState: 'Completed' as const, approvedBy: support, reason: 'Approved refund' });
   const topup = (amount: string, paymentRef: string) => request('/wallets/' + wallet + '/topups',
     201, id, { method: 'CARD', amount, paymentRef });
 
@@ -113,8 +115,8 @@ describe('Accounts API (PostgreSQL)', () => {
       (outcomes.find(item => item.status === 'fulfilled') as PromiseFulfilledResult<unknown>).value);
     expect(await request('/wallets/' + wallet + '/holds', 200, id))
       .toMatchObject([{ paymentRef: ref, amount: '8.00', status: 'ACTIVE' }]);
-    const first = await wallets.release(wallet, ref);
-    expect(await wallets.release(wallet, ref)).toEqual(first);
+    const first = await wallets.release(wallet, ref, failed);
+    expect(await wallets.release(wallet, ref, failed)).toEqual(first);
     await expect(wallets.capture(wallet, ref, cash('0'))).rejects.toThrow();
     expect(await wallets.getBalance(wallet)).toEqual({ availableBalance: cash('10'), heldBalance: cash('0') });
     expect((await db.query('SELECT id FROM ledger_entries WHERE wallet_id=$1', [wallet])).rowCount).toBe(5);
@@ -138,10 +140,13 @@ describe('Accounts API (PostgreSQL)', () => {
     expect(capture.commissionAmount).toEqual(cash('1'));
     expect((await db.query('SELECT entry_type,amount FROM ledger_entries WHERE payment_ref=$1 ORDER BY id', [ref]))
       .rows.slice(2)).toEqual([{ entry_type: 'CAPTURE', amount: '15.11' },
-        { entry_type: 'FEE_INCOME', amount: '2.50' }, { entry_type: 'COMMISSION', amount: '1.00' }]);
+        { entry_type: 'FEE_INCOME', amount: '1.50' }, { entry_type: 'COMMISSION', amount: '1.00' }]);
     expect((await wallets.getBalance(agentWallet)).availableBalance).toEqual(cash('1'));
-    const first = await wallets.refund(ref);
-    expect(await wallets.refund(ref)).toEqual(first);
+    const first = await wallets.refund(ref, approved());
+    expect(await wallets.refund(ref, approved())).toEqual(first);
+    expect((await wallets.getBalance(agentWallet)).availableBalance).toEqual(cash('0'));
+    expect((await db.query("SELECT entry_type,amount FROM ledger_entries WHERE payment_ref=$1 AND entry_type LIKE '%REVERSAL'", [ref])).rows)
+      .toEqual([{ entry_type: 'FEE_REVERSAL', amount: '1.50' }, { entry_type: 'COMMISSION_REVERSAL', amount: '1.00' }]);
     expect(await wallets.getBalance(wallet)).toEqual({ availableBalance: cash('15.11'), heldBalance: cash('0') });
     expect((await db.query('SELECT action FROM audit_log WHERE entity_id=$1 ORDER BY id', [wallet])).rows
       .map(row => row.action)).toEqual(['wallet.create','wallet.topup','wallet.hold','wallet.capture','wallet.refund']);
@@ -155,13 +160,41 @@ describe('Accounts API (PostgreSQL)', () => {
     expect(await credit()).toEqual(first);
     await wallets.hold(wallet, cash('7'), ref);
     const spy = jest.spyOn(app.get<AuditPort>(AUDIT_PORT), 'record').mockRejectedValueOnce(new Error('offline'));
-    try { await expect(wallets.refund(ref)).rejects.toThrow('offline'); } finally { spy.mockRestore(); }
+    try { await expect(wallets.refund(ref, failed)).rejects.toThrow('offline'); } finally { spy.mockRestore(); }
     expect((await wallets.getBalance(wallet)).heldBalance).toEqual(cash('7'));
-    const refund = await wallets.refund(ref);
-    expect(await wallets.refund(ref)).toEqual(refund);
+    const refund = await wallets.refund(ref, failed);
+    expect(await wallets.refund(ref, failed)).toEqual(refund);
     expect((await db.query('SELECT entry_type FROM ledger_entries WHERE payment_ref=$1 ORDER BY id', [ref]))
       .rows.map(row => row.entry_type)).toEqual(['HOLD','HOLD','HOLD_RELEASE','HOLD_RELEASE']);
     expect((await wallets.getBalance(wallet)).availableBalance).toEqual(cash('7'));
+  });
+
+  it('requires confirmed failure or support approval and keeps Unknown funds held', async () => {
+    const ref = randomUUID();
+    await wallets.credit(wallet, cash('10'), 'fund', randomUUID());
+    await wallets.hold(wallet, cash('10'), ref);
+    await expect(wallets.refund(ref)).rejects.toThrow();
+    await expect(wallets.release(wallet, ref)).rejects.toThrow();
+    await expect(wallets.refund(ref, { paymentState: 'Unknown', reason: 'timeout' } as never)).rejects.toThrow();
+    expect((await wallets.getBalance(wallet)).heldBalance).toEqual(cash('10'));
+    await wallets.capture(wallet, ref, cash('0'));
+    await expect(wallets.refund(ref, failed)).rejects.toThrow();
+    await expect(wallets.refund(ref, { ...approved(), approvedBy: id })).rejects.toThrow();
+    await wallets.refund(ref, approved());
+    expect((await wallets.getBalance(wallet)).availableBalance).toEqual(cash('10'));
+  });
+
+  it('replays funding and holds after blocking while settling existing holds', async () => {
+    const topRef = randomUUID(), ref = randomUUID();
+    const funding = await topup('10', topRef);
+    const held = await wallets.hold(wallet, cash('10'), ref);
+    await request('/accounts/' + id + '/block', 200, support, { reason: 'review' });
+    expect(await topup('10', topRef)).toEqual(funding);
+    expect(await wallets.hold(wallet, cash('10'), ref)).toEqual(held);
+    await expect(wallets.hold(wallet, cash('1'), randomUUID())).rejects.toThrow(WalletBlockedError);
+    await wallets.capture(wallet, ref, cash('0'));
+    await wallets.refund(ref, approved());
+    expect((await wallets.getBalance(wallet)).availableBalance).toEqual(cash('10'));
   });
 
   it('rolls back an account block and its history when auditing fails', async () => {
