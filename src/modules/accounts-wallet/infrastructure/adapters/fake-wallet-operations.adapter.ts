@@ -152,7 +152,10 @@ export class FakeWalletOperationsAdapter implements WalletOperationsPort {
     }
 
     const holdOp = this.operations.get(`hold:${paymentRef}`);
-    const amountHeld = holdOp ? holdOp.amount : feeAmount;
+    if (!holdOp || holdOp.walletId !== walletId || this.operations.has(`release:${paymentRef}`)) {
+      throw new Error('Only active holds can be captured');
+    }
+    const amountHeld = holdOp.amount;
 
     const state = this.getOrCreateWallet(walletId);
     state.held = state.held.minus(amountHeld);
@@ -248,6 +251,7 @@ export class FakeWalletOperationsAdapter implements WalletOperationsPort {
     } else if (decision?.paymentState !== 'Failed' || !decision.reason.trim()) {
       throw new Error('Confirmed payment failure is required');
     }
+    if (!captureOp) await this.release(holdOp.walletId, paymentRef, decision as FailedPaymentDecision);
     const walletId = captureOp ? captureOp.walletId : holdOp ? holdOp.walletId : 'unknown';
     const amountToRefund = captureOp ? captureOp.amount : holdOp ? holdOp.amount : new Decimal('0.00');
 

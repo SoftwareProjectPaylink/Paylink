@@ -25,6 +25,20 @@ describe('WalletOperationsPort & FakeWalletOperationsAdapter', () => {
     expect(WALLET_OPERATIONS_PORT).toBeDefined();
   });
 
+  it('keeps Unknown funds held and returns a failed hold once after blocking', async () => {
+    const held = await adapter.hold('wallet-1', new Decimal('20'), 'failed');
+    await expect(adapter.refund('failed')).rejects.toThrow();
+    await expect(adapter.refund('failed', { paymentState: 'Unknown', reason: 'timeout' } as never)).rejects.toThrow();
+    adapter.setWalletBlocked('wallet-1', true);
+    expect(await adapter.hold('wallet-1', new Decimal('20'), 'failed')).toEqual(held);
+    const refund = await adapter.refund('failed', failed);
+    expect(await adapter.refund('failed', failed)).toEqual(refund);
+    expect(await adapter.getBalance('wallet-1')).toEqual({
+      availableBalance: new Decimal('1000'), heldBalance: new Decimal('0'),
+    });
+    await expect(adapter.capture('wallet-1', 'failed', new Decimal('0'))).rejects.toThrow();
+  });
+
   it('should return initial balance', async () => {
     const balance = await adapter.getBalance('wallet-1');
     expect(balance.availableBalance.equals(new Decimal('1000.00'))).toBe(true);
