@@ -31,6 +31,8 @@ export class ActorGuard implements CanActivate {
     const actor = rows[0];
     if (!actor) throw new UnauthorizedException();
     req.actor = actor;
-    return roles.includes(actor.type) && (actor.type === 'customer' || actor.status === 'active');
+    // Wallet writers enforce blocking after checking for an existing result.
+    return roles.includes(actor.type) &&
+      (actor.type === 'customer' || actor.type === 'agent' || actor.status === 'active');
   }
 }

@@ -8,6 +8,7 @@ import { Queryable } from '../../../common/db/queryable';
 // P3 stores positive magnitudes. Both legs of a hold share the same entry type.
 const signed = `CASE
   WHEN (bucket='AVAILABLE' AND entry_type='HOLD')
+    OR entry_type IN ('FEE_REVERSAL','COMMISSION_REVERSAL')
     OR (bucket='HELD' AND entry_type IN ('CAPTURE','HOLD_RELEASE'))
   THEN -amount ELSE amount END`;
 

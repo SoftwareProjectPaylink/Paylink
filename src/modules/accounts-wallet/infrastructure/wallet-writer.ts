@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import Decimal from 'decimal.js';
 import { AuditPort } from '../../../common/audit/audit.port';
 import { Queryable } from '../../../common/db/queryable';
-import { DuplicateReferenceError, InsufficientFundsError, WalletOperationsPort } from '../domain/ports';
+import { DuplicateReferenceError, FailedPaymentDecision, RefundDecision, InsufficientFundsError,
+  WalletBlockedError, WalletOperationsPort } from '../domain/ports';
 import { WalletReads } from './wallet-reads';
 
 type Hold = {
@@ -28,7 +29,11 @@ function money(value: Decimal, allowZero = false) {
 // Each instance uses the client already holding the payer wallet lock.
 export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
   constructor(private readonly db: Queryable, private readonly reads: WalletReads,
-    private readonly audit: AuditPort) {}
+    private readonly audit: AuditPort, private readonly blocked = false) {}
+
+  private assertNewMovement(wallet: string) {
+    if (this.blocked) throw new WalletBlockedError(wallet);
+  }
 
   private async one<T>(sql: string, params: unknown[]) {
     return (await this.db.query(sql, params)).rows[0] as T | undefined;
@@ -53,12 +58,13 @@ export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
     return hold;
   }
 
-  private async agent(id: string, owner?: string) {
-    const agent = await this.one<{ account_id: string }>(`SELECT w.account_id FROM wallets w
-      JOIN accounts a ON a.id=w.account_id WHERE w.id=$1 AND a.type='agent' AND a.status='active'
+  private async agent(id: string, owner?: string, requireActive = false) {
+    const agent = await this.one<{ account_id: string; status: string }>(`SELECT w.account_id,a.status FROM wallets w
+      JOIN accounts a ON a.id=w.account_id WHERE w.id=$1 AND a.type='agent'
       FOR UPDATE OF w,a`, [id]);
     if (!agent) throw new NotFoundException('Active agent wallet not found');
     if (owner && agent.account_id !== owner) throw new ForbiddenException();
+    if (requireActive && agent.status !== 'active') throw new WalletBlockedError(id);
   }
 
   async topUp(wallet: string, amount: Decimal, ref: string, method: FundingMethod, actor: string, agentId?: string) {
@@ -75,6 +81,8 @@ export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
       throw new DuplicateReferenceError(ref, 'topup');
     }
     if (inserted) {
+      this.assertNewMovement(wallet);
+      if (agentId) await this.agent(agentId, actor, true);
       await this.entry(wallet, ref, 'TOPUP', 'AVAILABLE', value, actor, method);
       await this.record(wallet, ref, 'topup', method, actor);
     }
@@ -88,6 +96,7 @@ export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
       FROM ledger_entries WHERE wallet_id=$1 AND payment_ref=$2 AND entry_type='ADJUSTMENT' AND bucket='AVAILABLE'`,
     [walletId, ref]);
     if (prior && (prior.amount !== value || prior.reason !== reason)) throw new DuplicateReferenceError(ref, 'credit');
+    if (!prior) this.assertNewMovement(walletId);
     const creditedAt = prior?.created_at ?? await this.entry(walletId, ref, 'ADJUSTMENT','AVAILABLE', value, 'payments', reason);
     if (!prior) await this.record(walletId, ref, 'credit', reason);
     return { success: true, walletId, amount, reason, ref, creditedAt };
@@ -101,6 +110,7 @@ export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
     const row = inserted ?? await this.loadHold(paymentRef);
     if (row.wallet_id !== walletId || row.amount !== value) throw new DuplicateReferenceError(paymentRef, 'hold');
     if (inserted) {
+      this.assertNewMovement(walletId);
       const { availableBalance } = await this.reads.balance(walletId, this.db);
       if (availableBalance.lt(amount)) throw new InsufficientFundsError(walletId, amount, availableBalance);
       await this.entry(walletId, paymentRef, 'HOLD','AVAILABLE', value);
@@ -119,7 +129,14 @@ export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
     return at;
   }
 
-  async release(walletId: string, paymentRef: string) {
+  private confirmFailure(decision?: FailedPaymentDecision) {
+    if (decision?.paymentState !== 'Failed' || !decision.reason?.trim()) {
+      throw new ConflictException('Confirmed payment failure is required');
+    }
+  }
+
+  async release(walletId: string, paymentRef: string, decision?: FailedPaymentDecision) {
+    this.confirmFailure(decision);
     const row = await this.loadHold(paymentRef, walletId);
     const releasedAt = await this.releaseHold(row, paymentRef);
     if (row.status === 'ACTIVE') await this.record(walletId, paymentRef, 'release', 'Release reserved funds');
@@ -149,7 +166,8 @@ export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
       const system = await this.one<{ id: string }>(`SELECT w.id FROM wallets w JOIN accounts a ON a.id=w.account_id
         WHERE a.type='system' FOR UPDATE OF w`, []);
       if (!system) throw new Error('Missing system wallet');
-      await this.entry(system.id, paymentRef, 'FEE_INCOME', 'AVAILABLE', fee.toFixed(2));
+      const netFee = fee.minus(commission ?? 0);
+      if (netFee.gt(0)) await this.entry(system.id, paymentRef, 'FEE_INCOME', 'AVAILABLE', netFee.toFixed(2));
     }
     if (agentWalletId && commission && commission.gt(0)) {
       await this.entry(agentWalletId, paymentRef, 'COMMISSION', 'AVAILABLE', commission.toFixed(2));
@@ -183,17 +201,43 @@ export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
     return { success: true, walletId, paymentRef, capturedAmount, feeAmount, agentWalletId, commissionAmount, capturedAt };
   }
 
-  async refund(paymentRef: string) {
+  private async reverseEarnings(paymentRef: string) {
+    // Read the original postings so legacy captures with gross fee credits reverse exactly.
+    const { rows } = await this.db.query(`SELECT wallet_id,entry_type,amount FROM ledger_entries
+      WHERE payment_ref=$1 AND entry_type IN ('FEE_INCOME','COMMISSION') ORDER BY wallet_id`, [paymentRef]);
+    for (const entry of rows as { wallet_id: string; entry_type: string; amount: string }[]) {
+      await this.db.query('SELECT id FROM wallets WHERE id=$1 FOR UPDATE', [entry.wallet_id]);
+      const { availableBalance } = await this.reads.balance(entry.wallet_id, this.db);
+      const amount = new Decimal(entry.amount);
+      if (availableBalance.lt(amount)) throw new InsufficientFundsError(entry.wallet_id, amount, availableBalance);
+      const reversal = entry.entry_type === 'FEE_INCOME' ? 'FEE_REVERSAL' : 'COMMISSION_REVERSAL';
+      await this.entry(entry.wallet_id, paymentRef, reversal, 'AVAILABLE', entry.amount);
+    }
+  }
+
+  async refund(paymentRef: string, decision?: RefundDecision) {
     const row = await this.loadHold(paymentRef);
+    if (row.status === 'CAPTURED') {
+      if (decision?.paymentState !== 'Completed' || !decision.reason?.trim()) {
+        throw new ConflictException('Support approval of a completed refund is required');
+      }
+      const approver = await this.one(`SELECT id FROM accounts
+        WHERE id=$1 AND type='support' AND status='active' FOR SHARE`, [decision.approvedBy]);
+      if (!approver) throw new ForbiddenException('Active support approver required');
+    } else {
+      this.confirmFailure(decision as FailedPaymentDecision | undefined);
+    }
     let refundedAt: Date;
     if (row.status === 'CAPTURED') {
       const prior = await this.one<{ created_at: Date }>(`SELECT created_at FROM ledger_entries
         WHERE wallet_id=$1 AND payment_ref=$2 AND entry_type='REFUND' AND bucket='AVAILABLE'`, [row.wallet_id, paymentRef]);
+      if (!prior) await this.reverseEarnings(paymentRef);
       refundedAt = prior?.created_at ?? await this.entry(row.wallet_id, paymentRef, 'REFUND','AVAILABLE', row.amount);
-      if (!prior) await this.record(row.wallet_id, paymentRef, 'refund', 'Refund captured payment');
+      if (!prior) await this.record(row.wallet_id, paymentRef, 'refund', decision!.reason,
+        (decision as { approvedBy: string }).approvedBy);
     } else {
       refundedAt = await this.releaseHold(row, paymentRef);
-      if (row.status === 'ACTIVE') await this.record(row.wallet_id, paymentRef, 'refund', 'Return failed payment hold');
+      if (row.status === 'ACTIVE') await this.record(row.wallet_id, paymentRef, 'refund', decision!.reason);
     }
     return { success: true, paymentRef, refundedAmount: new Decimal(row.amount), refundedAt };
   }

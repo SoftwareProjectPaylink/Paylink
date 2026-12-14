@@ -18,7 +18,8 @@ import { WalletReads } from './infrastructure/wallet-reads';
   providers: [
     ActorGuard, Accounts, WalletReads, GuardedWallet,
     { provide: WALLET_WRITER, inject: [WalletReads, AUDIT_PORT],
-      useFactory: (reads: WalletReads, audit: AuditPort) => (db: Queryable) => new WalletWriter(db, reads, audit) },
+      useFactory: (reads: WalletReads, audit: AuditPort) => (db: Queryable, blocked: boolean) =>
+        new WalletWriter(db, reads, audit, blocked) },
     { provide: ACCOUNT_STATUS_PORT, useExisting: Accounts },
     { provide: WALLET_OPERATIONS_PORT, useExisting: GuardedWallet },
   ],

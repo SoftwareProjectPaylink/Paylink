@@ -50,10 +50,23 @@ export interface RefundResult {
   refundedAt: Date;
 }
 
+/** M2 supplies this only after the biller definitively refused the payment. */
+export interface FailedPaymentDecision {
+  paymentState: 'Failed';
+  reason: string;
+}
+
+/** Completed refunds require a support approval checked against M1 accounts. */
+export type RefundDecision = FailedPaymentDecision | {
+  paymentState: 'Completed';
+  approvedBy: string;
+  reason: string;
+};
+
 export interface WalletOperationsPort {
   getBalance(walletId: string): Promise<WalletBalance>;
   hold(walletId: string, amount: Decimal, paymentRef: string): Promise<HoldResult>;
-  release(walletId: string, paymentRef: string): Promise<ReleaseResult>;
+  release(walletId: string, paymentRef: string, decision?: FailedPaymentDecision): Promise<ReleaseResult>;
   capture(
     walletId: string,
     paymentRef: string,
@@ -62,5 +75,5 @@ export interface WalletOperationsPort {
     commissionAmount?: Decimal,
   ): Promise<CaptureResult>;
   credit(walletId: string, amount: Decimal, reason: string, ref: string): Promise<CreditResult>;
-  refund(paymentRef: string): Promise<RefundResult>;
+  refund(paymentRef: string, decision?: RefundDecision): Promise<RefundResult>;
 }

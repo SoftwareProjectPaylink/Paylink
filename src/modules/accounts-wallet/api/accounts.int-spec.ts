@@ -9,6 +9,7 @@ import { AppModule } from '../../../app.module';
 import { PG_POOL } from '../../../common/db/db.tokens';
 import { testDatabaseUrl } from '../../../common/db/test-database';
 import { AUDIT_PORT, AuditPort } from '../../../common/audit/audit.port';
+import { withTransaction } from '../../../common/db/transaction';
 import { ACCOUNT_STATUS_PORT, AccountStatusPort, WALLET_OPERATIONS_PORT,
   WalletOperationsPort, WalletBlockedError } from '../domain/ports';
 
@@ -132,7 +133,7 @@ describe('Accounts API (PostgreSQL)', () => {
     const body = { amount: '15.11', method: 'AGENT_CASH', agentWalletId: agentWallet, paymentRef: randomUUID() };
     await request(path, 404, agent, body);
     await db.query('INSERT INTO wallets(id,account_id) VALUES ($1,$2)', [agentWallet, agent]);
-    await request(path, 201, agent, body);
+    const funded = await request(path, 201, agent, body);
     await wallets.hold(wallet, cash('15.11'), ref);
     const settle = () => wallets.capture(wallet, ref, cash('2.50'), agentWallet);
     const capture = await settle();
@@ -142,6 +143,15 @@ describe('Accounts API (PostgreSQL)', () => {
       .rows.slice(2)).toEqual([{ entry_type: 'CAPTURE', amount: '15.11' },
         { entry_type: 'FEE_INCOME', amount: '1.50' }, { entry_type: 'COMMISSION', amount: '1.00' }]);
     expect((await wallets.getBalance(agentWallet)).availableBalance).toEqual(cash('1'));
+    const commissionSpend = randomUUID();
+    await wallets.hold(agentWallet, cash('1'), commissionSpend);
+    await expect(wallets.refund(ref, approved())).rejects.toThrow(/Insufficient funds/);
+    expect((await db.query("SELECT id FROM ledger_entries WHERE payment_ref=$1 AND entry_type IN ('REFUND','FEE_REVERSAL','COMMISSION_REVERSAL')", [ref])).rowCount).toBe(0);
+    await wallets.release(agentWallet, commissionSpend, failed);
+    await request('/accounts/' + agent + '/block', 200, support, { reason: 'review' });
+    expect(await request(path, 201, agent, body)).toEqual(funded);
+    await request(path, 403, agent, { ...body, paymentRef: randomUUID() });
+    expect(await settle()).toEqual(capture);
     const first = await wallets.refund(ref, approved());
     expect(await wallets.refund(ref, approved())).toEqual(first);
     expect((await wallets.getBalance(agentWallet)).availableBalance).toEqual(cash('0'));
@@ -195,6 +205,40 @@ describe('Accounts API (PostgreSQL)', () => {
     await wallets.capture(wallet, ref, cash('0'));
     await wallets.refund(ref, approved());
     expect((await wallets.getBalance(wallet)).availableBalance).toEqual(cash('10'));
+  });
+
+  it('releases and refunds failed holds after blocking without authorizing new credits', async () => {
+    await wallets.credit(wallet, cash('10'), 'fund', randomUUID());
+    const refs = [randomUUID(), randomUUID()];
+    for (const ref of refs) await wallets.hold(wallet, cash('5'), ref);
+    await request('/accounts/' + id + '/block', 200, support, { reason: 'review' });
+    await wallets.release(wallet, refs[0], failed);
+    await wallets.refund(refs[1], failed);
+    await expect(wallets.credit(wallet, cash('1'), 'fund', randomUUID())).rejects.toThrow(WalletBlockedError);
+    expect((await wallets.getBalance(wallet)).availableBalance).toEqual(cash('10'));
+  });
+
+  it('recovers from a real PostgreSQL deadlock without duplicating committed writes', async () => {
+    const other = await request('/accounts', 201, undefined, { name: 'Other', phone: '+2011' + serial++ });
+    let ready = 0;
+    let unlock!: () => void;
+    const barrier = new Promise<void>(resolve => { unlock = resolve; });
+    const attempts = [0, 0];
+    const refs = [randomUUID(), randomUUID()];
+    await Promise.all([[wallet, other.walletId], [other.walletId, wallet]].map(([first, second], index) =>
+      withTransaction(db, async client => {
+        attempts[index]++;
+        await client.query('SELECT id FROM wallets WHERE id=$1 FOR UPDATE', [first]);
+        if (attempts[index] === 1) {
+          if (++ready === 2) unlock();
+          await barrier;
+        }
+        await client.query('SELECT id FROM wallets WHERE id=$1 FOR UPDATE', [second]);
+        await client.query(`INSERT INTO ledger_entries(wallet_id,bucket,entry_type,amount,payment_ref,created_by,reason)
+          VALUES ($1,'AVAILABLE','ADJUSTMENT','1.00',$2,'test','deadlock recovery')`, [first, refs[index]]);
+      })));
+    expect(attempts.reduce((a, b) => a + b)).toBeGreaterThan(2);
+    expect((await db.query('SELECT id FROM ledger_entries WHERE payment_ref=ANY($1)', [refs])).rowCount).toBe(2);
   });
 
   it('rolls back an account block and its history when auditing fails', async () => {

@@ -10,6 +10,8 @@ import {
   InsufficientFundsError,
   DuplicateReferenceError,
   WalletBlockedError,
+  FailedPaymentDecision,
+  RefundDecision,
 } from '../../domain/ports/wallet-operations.port';
 
 interface InternalWalletState {
@@ -58,10 +60,6 @@ export class FakeWalletOperationsAdapter implements WalletOperationsPort {
 
   public async hold(walletId: string, amount: Decimal, paymentRef: string): Promise<HoldResult> {
     const state = this.getOrCreateWallet(walletId);
-    if (state.isBlocked) {
-      throw new WalletBlockedError(walletId);
-    }
-
     const opKey = `hold:${paymentRef}`;
     const existingOp = this.operations.get(opKey);
     if (existingOp) {
@@ -70,6 +68,8 @@ export class FakeWalletOperationsAdapter implements WalletOperationsPort {
       }
       return existingOp.result as HoldResult;
     }
+
+    if (state.isBlocked) throw new WalletBlockedError(walletId);
 
     if (state.available.lessThan(amount)) {
       throw new InsufficientFundsError(walletId, amount, state.available);
@@ -97,14 +97,21 @@ export class FakeWalletOperationsAdapter implements WalletOperationsPort {
     return result;
   }
 
-  public async release(walletId: string, paymentRef: string): Promise<ReleaseResult> {
+  public async release(walletId: string, paymentRef: string, decision?: FailedPaymentDecision): Promise<ReleaseResult> {
     const opKey = `release:${paymentRef}`;
     const existingOp = this.operations.get(opKey);
     if (existingOp) {
       return existingOp.result as ReleaseResult;
     }
 
+    if (decision?.paymentState !== 'Failed' || !decision.reason.trim()) {
+      throw new Error('Confirmed payment failure is required');
+    }
+
     const holdOp = this.operations.get(`hold:${paymentRef}`);
+    if (!holdOp || holdOp.walletId !== walletId || this.operations.has(`capture:${paymentRef}`)) {
+      throw new Error('Only active holds can be released');
+    }
     const amountToRelease = holdOp ? holdOp.amount : new Decimal('0.00');
 
     const state = this.getOrCreateWallet(walletId);
@@ -193,6 +200,7 @@ export class FakeWalletOperationsAdapter implements WalletOperationsPort {
     }
 
     const state = this.getOrCreateWallet(walletId);
+    if (state.isBlocked) throw new WalletBlockedError(walletId);
     state.available = state.available.plus(amount);
 
     const result: CreditResult = {
@@ -215,7 +223,7 @@ export class FakeWalletOperationsAdapter implements WalletOperationsPort {
     return result;
   }
 
-  public async refund(paymentRef: string): Promise<RefundResult> {
+  public async refund(paymentRef: string, decision?: RefundDecision): Promise<RefundResult> {
     const opKey = `refund:${paymentRef}`;
     const existingOp = this.operations.get(opKey);
     if (existingOp) {
@@ -224,12 +232,30 @@ export class FakeWalletOperationsAdapter implements WalletOperationsPort {
 
     const captureOp = this.operations.get(`capture:${paymentRef}`);
     const holdOp = this.operations.get(`hold:${paymentRef}`);
+    if (!holdOp) throw new Error('Hold not found');
+    if (captureOp) {
+      if (decision?.paymentState !== 'Completed' || !decision.approvedBy || !decision.reason.trim()) {
+        throw new Error('Support approval of a completed refund is required');
+      }
+      const capture = captureOp.result as CaptureResult;
+      if (capture.agentWalletId && capture.commissionAmount) {
+        const agent = this.getOrCreateWallet(capture.agentWalletId);
+        if (agent.available.lt(capture.commissionAmount)) {
+          throw new InsufficientFundsError(capture.agentWalletId, capture.commissionAmount, agent.available);
+        }
+        agent.available = agent.available.minus(capture.commissionAmount);
+      }
+    } else if (decision?.paymentState !== 'Failed' || !decision.reason.trim()) {
+      throw new Error('Confirmed payment failure is required');
+    }
     const walletId = captureOp ? captureOp.walletId : holdOp ? holdOp.walletId : 'unknown';
     const amountToRefund = captureOp ? captureOp.amount : holdOp ? holdOp.amount : new Decimal('0.00');
 
     if (walletId !== 'unknown') {
       const state = this.getOrCreateWallet(walletId);
-      state.available = state.available.plus(amountToRefund);
+      const alreadyReleased = this.operations.has(`release:${paymentRef}`);
+      if (captureOp || !alreadyReleased) state.available = state.available.plus(amountToRefund);
+      if (!captureOp && !alreadyReleased) state.held = state.held.minus(amountToRefund);
     }
 
     const result: RefundResult = {
