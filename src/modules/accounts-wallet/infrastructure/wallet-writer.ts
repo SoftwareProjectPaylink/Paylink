@@ -126,6 +126,38 @@ export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
     return { success: true, walletId, paymentRef, releasedAt };
   }
 
+  private async resolveCommission(feeAmount: Decimal, agentWalletId?: string, commissionAmount?: Decimal) {
+    if (agentWalletId) {
+      await this.agent(agentWalletId);
+      if (commissionAmount === undefined) {
+        const rate = await this.one<{ value: string }>("SELECT value FROM app_settings WHERE key='commission_rate'", []);
+        if (!rate) throw new Error('Missing commission_rate');
+        commissionAmount = feeAmount.times(rate.value).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+      }
+    }
+    if (commissionAmount !== undefined) {
+      money(commissionAmount, true);
+      if (commissionAmount.gt(feeAmount) || (!agentWalletId && !commissionAmount.isZero())) {
+        throw new BadRequestException('Invalid commission for this hold');
+      }
+    }
+    return commissionAmount;
+  }
+
+  private async distributeFee(paymentRef: string, fee: Decimal, agentWalletId?: string, commission?: Decimal) {
+    if (fee.gt(0)) {
+      const system = await this.one<{ id: string }>(`SELECT w.id FROM wallets w JOIN accounts a ON a.id=w.account_id
+        WHERE a.type='system' FOR UPDATE OF w`, []);
+      if (!system) throw new Error('Missing system wallet');
+      await this.entry(system.id, paymentRef, 'FEE_INCOME', 'AVAILABLE', fee.toFixed(2));
+    }
+    if (agentWalletId && commission && commission.gt(0)) {
+      await this.entry(agentWalletId, paymentRef, 'COMMISSION', 'AVAILABLE', commission.toFixed(2));
+      await this.db.query(`INSERT INTO commissions(payment_ref,agent_wallet_id,fee_amount,commission_amount)
+        VALUES ($1,$2,$3,$4)`, [paymentRef, agentWalletId, fee.toFixed(2), commission.toFixed(2)]);
+    }
+  }
+
   async capture(walletId: string, paymentRef: string, feeAmount: Decimal, agentWalletId?: string, commissionAmount?: Decimal) {
     const fee = money(feeAmount, true);
     const row = await this.loadHold(paymentRef, walletId);
@@ -140,33 +172,13 @@ export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
         commissionAmount: row.commission_amount === null ? undefined : new Decimal(row.commission_amount),
         capturedAt: row.closed_at };
     }
-    if (feeAmount.gt(capturedAmount) || (!agentWalletId && commissionAmount !== undefined && !commissionAmount.isZero())) {
-      throw new BadRequestException('Invalid fee or commission for this hold');
-    }
-    if (agentWalletId) {
-      await this.agent(agentWalletId);
-      if (commissionAmount === undefined) {
-        const rate = await this.one<{ value: string }>("SELECT value FROM app_settings WHERE key='commission_rate'", []);
-        if (!rate) throw new Error('Missing commission_rate');
-        commissionAmount = feeAmount.times(rate.value).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-      }
-    }
-    const commission = commissionAmount === undefined ? null : money(commissionAmount, true);
-    if (commissionAmount?.gt(feeAmount)) throw new BadRequestException('Commission exceeds fee');
-    const capturedAt = await this.entry(walletId, paymentRef, 'CAPTURE','HELD', row.amount);
-    if (feeAmount.gt(0)) {
-      const system = await this.one<{ id: string }>(`SELECT w.id FROM wallets w JOIN accounts a ON a.id=w.account_id
-        WHERE a.type='system' FOR UPDATE OF w`, []);
-      if (!system) throw new Error('Missing system wallet');
-      await this.entry(system.id, paymentRef, 'FEE_INCOME','AVAILABLE', fee);
-    }
-    if (agentWalletId && commissionAmount?.gt(0)) {
-      await this.entry(agentWalletId, paymentRef, 'COMMISSION','AVAILABLE', commission!);
-      await this.db.query(`INSERT INTO commissions(payment_ref,agent_wallet_id,fee_amount,commission_amount)
-        VALUES ($1,$2,$3,$4)`, [paymentRef, agentWalletId, fee, commission]);
-    }
+    if (feeAmount.gt(capturedAmount)) throw new BadRequestException('Fee exceeds held amount');
+    commissionAmount = await this.resolveCommission(feeAmount, agentWalletId, commissionAmount);
+    const capturedAt = await this.entry(walletId, paymentRef, 'CAPTURE', 'HELD', row.amount);
+    await this.distributeFee(paymentRef, feeAmount, agentWalletId, commissionAmount);
     await this.db.query(`UPDATE holds SET status='CAPTURED',closed_at=$2,fee_amount=$3,
-      agent_wallet_id=$4,commission_amount=$5 WHERE payment_ref=$1`, [paymentRef, capturedAt, fee, agentWalletId, commission]);
+      agent_wallet_id=$4,commission_amount=$5 WHERE payment_ref=$1`,
+    [paymentRef, capturedAt, fee, agentWalletId, commissionAmount?.toFixed(2)]);
     await this.record(walletId, paymentRef, 'capture', 'Settle reserved funds and distribute fees');
     return { success: true, walletId, paymentRef, capturedAmount, feeAmount, agentWalletId, commissionAmount, capturedAt };
   }
