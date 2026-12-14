@@ -71,7 +71,7 @@ describe('Hard case 4: real concurrent wallet holds', () => {
   const amount = new Decimal('10.01');
 
   function locked(tx: TransactionService) {
-    return new GuardedWallet(tx, reads, db => new WalletWriter(db, reads, audit));
+    return new GuardedWallet(tx, reads, (db, blocked) => new WalletWriter(db, reads, audit, blocked));
   }
 
   async function fixture(k: number) {
@@ -141,19 +141,21 @@ describe('Hard case 4: real concurrent wallet holds', () => {
       expect([...tx.isolation]).toEqual(['read committed']);
       const succeeded = outcomes.filter(outcome => 'result' in outcome).length;
       const rejected = outcomes.filter(outcome => 'error' in outcome);
-      expect(succeeded).toBe(k);
-      expect(rejected).toHaveLength(n - k);
+      // The negative control must demonstrate the race on every run.
+      const expectedSuccesses = mode === 'locked' ? k : n;
+      expect(succeeded).toBe(expectedSuccesses);
+      expect(rejected).toHaveLength(n - expectedSuccesses);
       for (const outcome of rejected) {
         expect((outcome as { error: unknown }).error).toBeInstanceOf(InsufficientFundsError);
       }
       const balance = await verify(wallet, succeeded, k);
-      expect(balance.availableBalance.gte(0)).toBe(true);
+      expect(balance.availableBalance.gte(0)).toBe(mode === 'locked');
       // Check every committed AVAILABLE prefix, including the initial credit.
       const prefix = await pool.query(`SELECT min(balance)::text AS minimum FROM (
         SELECT SUM(CASE WHEN entry_type='HOLD' THEN -amount ELSE amount END)
           OVER (ORDER BY id ROWS UNBOUNDED PRECEDING) AS balance
         FROM ledger_entries WHERE wallet_id=$1 AND bucket='AVAILABLE') history`, [wallet]);
-      expect(new Decimal(prefix.rows[0].minimum).gte(0)).toBe(true);
+      expect(new Decimal(prefix.rows[0].minimum).gte(0)).toBe(mode === 'locked');
       console.info(JSON.stringify({ mode, n, k, succeeded, rejected: rejected.length,
         available: balance.availableBalance.toFixed(2), held: balance.heldBalance.toFixed(2), elapsedMs: elapsed }));
     });
