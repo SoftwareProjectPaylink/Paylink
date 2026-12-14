@@ -90,4 +90,18 @@ describe('FeeCalculator through the P2 port (PostgreSQL)', () => {
       await db.query(`UPDATE fee_rules SET active=true,params='{"amount":"2.50"}' WHERE biller_code='ELECTROCO'`);
     }
   });
+
+  it('rejects invalid commission settings and commission inputs', async () => {
+    await expect(calculate('TOUPNET', 'Infinity')).rejects.toThrow();
+    expect(() => calculator.commissionFor(new Decimal('-1'))).toThrow();
+    try {
+      await db.query("UPDATE app_settings SET value='1.01' WHERE key='commission_rate'");
+      await expect(calculate('TOUPNET', '100')).rejects.toThrow();
+      await db.query("UPDATE app_settings SET value='invalid' WHERE key='commission_rate'");
+      await expect(calculate('TOUPNET', '100')).rejects.toThrow();
+    } finally {
+      await db.query("UPDATE app_settings SET value='0.40' WHERE key='commission_rate'");
+      await calculate('TOUPNET', '100');
+    }
+  });
 });
