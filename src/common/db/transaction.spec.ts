@@ -16,6 +16,22 @@ function setup(failOn?: string) {
 const sqlOf = (query: jest.Mock) => query.mock.calls.map(([sql]) => sql);
 
 describe('withTransaction', () => {
+  it('retries a deadlock after rollback using a fresh transaction', async () => {
+    const { pool, query } = setup();
+    const fn = jest.fn().mockRejectedValueOnce(Object.assign(new Error('deadlock'), { code: '40P01' }))
+      .mockResolvedValue(42);
+    await expect(withTransaction(pool, fn)).resolves.toBe(42);
+    expect(sqlOf(query)).toEqual(['BEGIN', 'ROLLBACK', 'BEGIN', 'COMMIT']);
+    expect(pool.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it('bounds serialization retries', async () => {
+    const { pool } = setup();
+    const error = Object.assign(new Error('serialization'), { code: '40001' });
+    const fn = jest.fn().mockRejectedValue(error);
+    await expect(withTransaction(pool, fn)).rejects.toBe(error);
+    expect(fn).toHaveBeenCalledTimes(3);
+  });
   it('commits and returns the result of fn', async () => {
     const { pool, client, query, release } = setup();
 

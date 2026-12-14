@@ -6,7 +6,7 @@ import { Reflector } from '@nestjs/core';
 import type { Pool } from 'pg';
 import { PG_POOL } from '../../../common/db/db.tokens';
 
-type Role = 'customer' | 'admin' | 'support';
+type Role = 'customer' | 'agent' | 'admin' | 'support';
 export type Actor = { id: string; type: Role };
 export const Roles = (...roles: Role[]) => SetMetadata('accounts.roles', roles);
 export const CurrentActor = createParamDecorator((_: unknown, ctx: ExecutionContext): Actor =>
@@ -31,6 +31,8 @@ export class ActorGuard implements CanActivate {
     const actor = rows[0];
     if (!actor) throw new UnauthorizedException();
     req.actor = actor;
-    return roles.includes(actor.type) && (actor.type === 'customer' || actor.status === 'active');
+    // Wallet writers enforce blocking after checking for an existing result.
+    return roles.includes(actor.type) &&
+      (actor.type === 'customer' || actor.type === 'agent' || actor.status === 'active');
   }
 }
