@@ -1,4 +1,4 @@
-import { Test } from '@nestjs/testing';
+import { Test, TestingModule } from '@nestjs/testing';
 import Decimal from 'decimal.js';
 import { runner } from 'node-pg-migrate';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import { testDatabaseUrl } from '../../../common/db/test-database';
 import { FEE_CALCULATOR_PORT, FeeCalculatorPort } from '../domain/ports/fee-calculator.port';
 
 describe('FeeCalculator through the P2 port (PostgreSQL)', () => {
-  let module: Awaited<ReturnType<ReturnType<typeof Test.createTestingModule>['compile']>>;
+  let module: TestingModule;
   let db: Pool;
   let calculator: FeeCalculatorPort;
   const at = new Date('2020-01-01T00:00:00Z'); // Outside seeded demo promotions.
@@ -47,7 +47,7 @@ describe('FeeCalculator through the P2 port (PostgreSQL)', () => {
     ['2020-01-02T00:00:00.000Z', '0.00'],
     ['2020-01-02T00:00:00.001Z', '2.50'],
   ])('uses inclusive promotion bounds at %s', async (date, expected) => {
-    await db.query(`UPDATE fee_promotions SET starts_at='2020-01-01',ends_at='2020-01-02'
+    await db.query(`UPDATE fee_promotions SET starts_at='2020-01-01T00:00:00Z',ends_at='2020-01-02T00:00:00Z'
       WHERE biller_code='ELECTROCO'`);
     try {
       const result = await calculate('ELECTROCO', '100', new Date(date));

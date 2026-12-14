@@ -1,263 +1,100 @@
-# Strategy Pattern for Fee Calculation (M1)
+# Strategy pattern for M1 fee calculation
 
 ## Problem
 
-Fee calculation needs to support multiple strategies:
-- **FIXED**: Simple fixed amount (e.g., 2.50 EGP for electricity)
-- **PERCENTAGE**: Percentage of amount with minimum (e.g., 1.5% for mobile, min 1 EGP)
-- **TIERED**: Different rates based on amount brackets (e.g., 2 EGP up to 200, 4 EGP above)
+The brief defines fixed, percentage-with-minimum and tiered fees. Rates, minimums,
+thresholds and promotion dates belong in PostgreSQL configuration. Each calculation
+must use Decimal arithmetic and explicit half-up rounding to two decimal places.
 
-Additionally, promotions can override fees to zero during specific time periods.
+## Code before
 
-## Code Before (Hypothetical Monolithic)
+The actual hard-coded implementation is preserved in commit 6d77fa8. It passed
+the seven data-driven fee examples before refactoring. Retrieve it with
+git show 6d77fa8:src/modules/fees-commissions/domain/fee-strategy.ts.
 
-```typescript
-// BEFORE: Monolithic fee calculation with if/else chains
-function calculateFee(billerCode: string, amount: Decimal, isPromoted: boolean): Decimal {
-  if (isPromoted) return new Decimal(0);
+~~~typescript
+import Decimal from 'decimal.js';
 
-  const rule = db.getFeeRule(billerCode);
-
-  if (rule.strategy === 'FIXED') {
-    return new Decimal(rule.params.amount);
-  } else if (rule.strategy === 'PERCENTAGE') {
-    const rate = new Decimal(rule.params.rate);
-    const min = new Decimal(rule.params.minimum || 1);
-    const calculated = new Decimal(amount).mul(rate);
-    return calculated.gte(min) ? calculated : min;
-  } else if (rule.strategy === 'TIERED') {
-    const tiers = rule.params.tiers;
-    let fee = new Decimal(0);
-    let remaining = new Decimal(amount);
-
-    for (const tier of tiers) {
-      if (remaining.lte(tier.upTo)) {
-        fee = fee.add(new Decimal(remaining).mul(tier.rate));
-        break;
-      } else {
-        fee = fee.add(new Decimal(tier.upTo).mul(tier.rate));
-        remaining = remaining.sub(tier.upTo);
-      }
-    }
-    return fee;
+// P7 before version: intentionally hard-coded for the Strategy pattern comparison.
+export function calculateFee(billerCode: string, amount: Decimal): Decimal {
+  if (billerCode === 'ELECTROCO' || billerCode === 'AQUACO') {
+    return new Decimal('2.50');
+  } else if (billerCode === 'TOUPNET') {
+    return Decimal.max(amount.times('0.015'), '1.00').toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  } else if (billerCode === 'NETCO') {
+    return new Decimal(amount.lte('200') ? '2.00' : '4.00');
   }
-  throw new Error(`Unknown strategy: ${rule.strategy}`);
+  throw new Error('Unknown biller');
 }
-```
+~~~
 
-## Issues with This Approach
+## Refactoring prompt
 
-1. Violates Open/Closed Principle - adding new strategy requires modifying function
-2. Long if/else chain hard to test
-3. No polymorphism - all logic in one place
-4. Hard to extend with new strategies
+Implement the fee calculation of fees-commissions using the Strategy pattern.
+Provide FeeStrategy.calculate(amount), fixed, percentage and tiered strategies,
+a factory reading fee_rules JSONB parameters, and a promotion decorator.
+Use the P2 FeeCalculator port and round half up with decimal.js. Test the
+200 EGP boundary, minimum fee, exact promotion start/end, biller isolation,
+configuration edits and decimal precision.
 
-## AI Refactoring Prompt
+## Final implementation
 
-> Implement the Strategy pattern for fee calculation. Create a FeeStrategy interface with FIXED, PERCENTAGE, and TIERED implementations. Add a factory to instantiate strategies from database records. Include a PromotionDecorator that wraps any strategy to apply fee waivers. Round results using half-up to 2 decimal places. Write unit tests for each strategy.
+| Component | Path | Responsibility |
+|---|---|---|
+| FeeStrategy and implementations | src/modules/fees-commissions/domain/fee-strategy.ts | Pure Decimal fee calculation and half-up rounding |
+| FeeStrategyFactory | src/modules/fees-commissions/domain/fee-strategy.factory.ts | Build the configured strategy using a builder registry |
+| PromotionDecorator | src/modules/fees-commissions/domain/fee-strategy.ts | Waive the fee during an active inclusive promotion interval |
+| FeeCalculator | src/modules/fees-commissions/application/fee-calculator.ts | Read the rule, biller promotion and commission rate in one database snapshot |
+| FeesModule | src/modules/fees-commissions/fees.module.ts | Export FEE_CALCULATOR_PORT for M2 |
+| Data-driven strategy tests | src/modules/fees-commissions/domain/fee-strategy.spec.ts | Fee examples, exact arithmetic, invalid parameters and factory extension |
+| PostgreSQL port tests | src/modules/fees-commissions/application/fee-calculator.int-spec.ts | Production wiring, configuration changes and promotion behavior |
 
-## AI Generated Solution
+The factory reads decimal strings from JSONB. FIXED uses params.amount.
+PERCENTAGE uses params.rate and params.min. TIERED uses an ordered params.tiers
+array with an inclusive max and fee per tier. A tier's optional min must equal
+the preceding max and represents its exclusive lower boundary. An omitted max
+makes the final tier unbounded. Gaps, reversed thresholds and empty tiers fail.
 
-### Interface and Implementations
+The current seed codes are ELECTROCO, AQUACO, TOUPNET and NETCO. TOUPNET is the
+existing database spelling. Code matching is exact. ruleApplied is FIXED,
+PERCENTAGE, TIERED or PROMOTION_ZERO_FEE. Missing or disabled rules and malformed
+parameters raise errors. M2 supplies the calculation time through the P2 at field.
 
-```typescript
-// src/modules/fees-commissions/domain/fee-strategy.interface.ts
-import { Decimal } from 'decimal.js';
+## Critique and trade-offs
 
-export interface FeeStrategy {
-  calculate(amount: Decimal): Decimal;
-}
+The naive function mixed biller selection with hard-coded business values.
+Strategies isolate arithmetic, the factory isolates configuration parsing, and
+the decorator isolates promotion timing. Adding another rule type requires a
+builder registration and a migration to extend the database strategy CHECK.
+Existing strategy classes can retain their implementations.
 
-// src/modules/fees-commissions/domain/strategies/fixed.strategy.ts
-import { Decimal } from 'decimal.js';
-import { FeeStrategy } from '../fee-strategy.interface';
+The production calculator performs one query per calculation, making configuration
+edits visible on the next call. This adds a database dependency and query cost.
+It validates configuration even when an active promotion would waive the fee.
 
-export class FixedFeeStrategy implements FeeStrategy {
-  constructor(private readonly amount: Decimal) {}
+The P2 commissionFor method is synchronous. The calculator initializes its
+commission rate from app_settings during module startup and refreshes it on
+each successful calculate call. commissionFor uses the most recently loaded
+rate. M2 should calculate the fee before deriving its commission. Associating a
+commission rate with a saved payment quote would require an explicit port change
+if commission settings can change while quotes are in progress.
 
-  calculate(_amount: Decimal): Decimal {
-    return this.amount;
-  }
-}
+Pure calculations produce no money movements. Wallet capture owns posting fees,
+commissions and the transaction's audit record.
 
-// src/modules/fees-commissions/domain/strategies/percentage.strategy.ts
-import { Decimal } from 'decimal.js';
-import { FeeStrategy } from '../fee-strategy.interface';
+## Verification
 
-export class PercentageFeeStrategy implements FeeStrategy {
-  constructor(
-    private readonly rate: Decimal,
-    private readonly minimum: Decimal,
-  ) {}
+The tests cover 100 EGP electricity, 350 EGP water, minimum and proportional
+mobile fees, 67 EGP mobile rounding from 1.005 to 1.01, and internet amounts
+200 and 200.01. They also check 0.1 plus 0.2 calculated with Decimal, inclusive
+promotion start/end, adjacent milliseconds, inactive promotions and promotions
+belonging to another biller. PostgreSQL tests verify edited rule parameters and
+commission settings apply to the next calculation.
 
-  calculate(amount: Decimal): Decimal {
-    const calculated = amount.mul(this.rate);
-    return calculated.gte(this.minimum) ? calculated : this.minimum;
-  }
-}
+Run npm test -- --runInBand fee-strategy.spec and
+npm run test:int -- fee-calculator.int-spec after npm run test:db.
 
-// src/modules/fees-commissions/domain/strategies/tiered.strategy.ts
-import { Decimal } from 'decimal.js';
-import { FeeStrategy } from '../fee-strategy.interface';
-
-interface Tier {
-  upTo: Decimal;
-  rate: Decimal;
-}
-
-export class TieredFeeStrategy implements FeeStrategy {
-  constructor(private readonly tiers: Tier[]) {}
-
-  calculate(amount: Decimal): Decimal {
-    let fee = new Decimal(0);
-    let remaining = new Decimal(amount);
-
-    for (const tier of this.tiers) {
-      if (remaining.lte(tier.upTo)) {
-        fee = fee.add(remaining.mul(tier.rate));
-        break;
-      } else {
-        fee = fee.add(tier.upTo.mul(tier.rate));
-        remaining = remaining.sub(tier.upTo);
-      }
-    }
-
-    return fee;
-  }
-}
-```
-
-### Promotion Decorator
-
-```typescript
-// src/modules/fees-commissions/domain/decorators/promotion-decorator.ts
-import { Decimal } from 'decimal.js';
-import { FeeStrategy } from '../fee-strategy.interface';
-
-export class PromotionDecorator implements FeeStrategy {
-  constructor(private readonly wrapped: FeeStrategy, private readonly active: boolean) {}
-
-  calculate(amount: Decimal): Decimal {
-    if (!this.active) {
-      return this.wrapped.calculate(amount);
-    }
-    return new Decimal(0);
-  }
-}
-```
-
-### Factory
-
-```typescript
-// src/modules/fees-commissions/application/fee-strategy.factory.ts
-import { Pool } from 'pg';
-import { Decimal } from 'decimal.js';
-import { FeeStrategy } from '../domain/fee-strategy.interface';
-import { FixedFeeStrategy } from '../domain/strategies/fixed.strategy';
-import { PercentageFeeStrategy } from '../domain/strategies/percentage.strategy';
-import { TieredFeeStrategy } from '../domain/strategies/tiered.strategy';
-import { PromotionDecorator } from '../domain/decorators/promotion-decorator';
-import { createPoolConfig } from '../../common/db/db.config';
-
-interface FeeRule {
-  strategy: string;
-  params: unknown;
-}
-
-export class FeeStrategyFactory {
-  private pool = new Pool(createPoolConfig());
-
-  async create(billerCode: string, amount: Decimal): Promise<FeeStrategy> {
-    // First check if there's an active promotion
-    const promotion = await this.getActivePromotion(billerCode);
-
-    // Get fee rule
-    const rule = await this.getFeeRule(billerCode);
-
-    let strategy: FeeStrategy;
-    const params = rule?.params as Record<string, unknown> | null;
-
-    switch (rule?.strategy) {
-      case 'FIXED':
-        strategy = new FixedFeeStrategy(new Decimal(params?.amount ?? 0));
-        break;
-      case 'PERCENTAGE':
-        strategy = new PercentageFeeStrategy(
-          new Decimal(params?.rate ?? 0),
-          new Decimal(params?.minimum ?? 1),
-        );
-        break;
-      case 'TIERED':
-        const tiers = (params?.tiers ?? []) as Array<{ upTo: number; rate: number }>;
-        strategy = new TieredFeeStrategy(
-          tiers.map((t) => ({
-            upTo: new Decimal(t.upTo),
-            rate: new Decimal(t.rate),
-          })),
-        );
-        break;
-      default:
-        throw new Error(`Unknown fee strategy: ${rule?.strategy}`);
-    }
-
-    // Apply promotion decorator if active
-    if (promotion) {
-      return new PromotionDecorator(strategy, true);
-    }
-
-    return new PromotionDecorator(strategy, false);
-  }
-
-  private async getFeeRule(billerCode: string): Promise<FeeRule | null> {
-    const { rows } = await this.pool.query(
-      'SELECT strategy, params FROM fee_rules WHERE biller_code = $1 AND active = true',
-      [billerCode],
-    );
-    return rows[0] || null;
-  }
-
-  private async getActivePromotion(billerCode: string): Promise<boolean> {
-    const { rows } = await this.pool.query(
-      `SELECT 1 FROM fee_promotions 
-       WHERE biller_code = $1 AND active = true 
-       AND starts_at <= NOW() AND ends_at >= NOW()`,
-      [billerCode],
-    );
-    return rows.length > 0;
-  }
-}
-```
-
-### Usage
-
-```typescript
-// In payment processing service
-const feeStrategy = await feeStrategyFactory.create(billerCode, paymentAmount);
-const fee = feeStrategy.calculate(paymentAmount);
-```
-
-### Benefits
-
-1. **Open/Closed**: Adding new strategy only requires new class, no factory modification
-2. **Testability**: Each strategy easily unit tested in isolation
-3. **Separation**: Strategy selection separate from calculation logic
-4. **Promotion**: Decorator pattern allows wrapping any strategy
-
-## Our Critique
-
-### What Worked Well
-- Strategy interface clean and minimal
-- Promotion decorator elegant for time-based overrides
-- Factory handles database lookup centrally
-
-### Questions to Consider
-1. Should the factory be a singleton? Creating new Pool each time is expensive
-2. Should promotions be checked in a separate query or combined?
-3. Should tier boundaries use exact comparison (upTo <= amount) or half-open intervals?
-
-### Final Recommendation
-
-Accept the Strategy pattern as designed, but:
-1. Make FeeStrategyFactory a singleton with shared pool
-2. Add explicit rounding: `return fee.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);`
-3. Add validation in factory for missing fee rules
+The complete verification run passed 84 unit tests, 66 PostgreSQL integration
+tests, build and lint. Integration coverage of the new strategy, factory and
+calculator files was 98.87% of lines. RED tests are recorded in 0400c10 and
+3000bba, the naive GREEN version in 6d77fa8, and the Strategy refactor in 50f8062.
