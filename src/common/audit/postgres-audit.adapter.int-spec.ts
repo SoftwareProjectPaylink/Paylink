@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
+import path from 'node:path';
+import { runner } from 'node-pg-migrate';
+import { testDatabaseUrl } from '../db/test-database';
 import { createPoolConfig } from '../db/db.config';
 import { withTransaction } from '../db/transaction';
 import { AuditEntry } from './audit.port';
@@ -25,7 +28,14 @@ describe('PostgresAuditAdapter (integration)', () => {
       ])
     ).rows;
 
-  beforeAll(() => {
+  beforeAll(async () => {
+    await runner({
+      databaseUrl: testDatabaseUrl(process.env.DATABASE_URL),
+      dir: path.resolve(__dirname, '../../../migrations'),
+      migrationsTable: 'pgmigrations',
+      direction: 'up',
+      log: () => undefined,
+    });
     pool = new Pool(createPoolConfig());
     adapter = new PostgresAuditAdapter(pool);
   });
