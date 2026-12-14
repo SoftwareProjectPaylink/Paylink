@@ -2,4 +2,6 @@ node_modules/
 dist/
 coverage/
 .env
+test.env
 *.tsbuildinfo
+CLAUDE.local.md

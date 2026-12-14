@@ -1,0 +1,66 @@
+import Decimal from 'decimal.js';
+export * from './wallet-errors';
+
+export const WALLET_OPERATIONS_PORT = Symbol('WALLET_OPERATIONS_PORT');
+
+export interface WalletBalance {
+  availableBalance: Decimal;
+  heldBalance: Decimal;
+}
+
+export interface HoldResult {
+  success: boolean;
+  paymentRef: string;
+  walletId: string;
+  amount: Decimal;
+  heldAt: Date;
+}
+
+export interface ReleaseResult {
+  success: boolean;
+  paymentRef: string;
+  walletId: string;
+  releasedAt: Date;
+}
+
+export interface CaptureResult {
+  success: boolean;
+  paymentRef: string;
+  walletId: string;
+  capturedAmount: Decimal;
+  feeAmount: Decimal;
+  agentWalletId?: string;
+  commissionAmount?: Decimal;
+  capturedAt: Date;
+}
+
+export interface CreditResult {
+  success: boolean;
+  walletId: string;
+  amount: Decimal;
+  reason: string;
+  ref: string;
+  creditedAt: Date;
+}
+
+export interface RefundResult {
+  success: boolean;
+  paymentRef: string;
+  refundedAmount: Decimal;
+  refundedAt: Date;
+}
+
+export interface WalletOperationsPort {
+  getBalance(walletId: string): Promise<WalletBalance>;
+  hold(walletId: string, amount: Decimal, paymentRef: string): Promise<HoldResult>;
+  release(walletId: string, paymentRef: string): Promise<ReleaseResult>;
+  capture(
+    walletId: string,
+    paymentRef: string,
+    feeAmount: Decimal,
+    agentWalletId?: string,
+    commissionAmount?: Decimal,
+  ): Promise<CaptureResult>;
+  credit(walletId: string, amount: Decimal, reason: string, ref: string): Promise<CreditResult>;
+  refund(paymentRef: string): Promise<RefundResult>;
+}
