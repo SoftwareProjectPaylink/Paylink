@@ -21,6 +21,7 @@ describe('Fee calculation examples from the brief', () => {
     { strategy: 'FIXED', params: null },
     { strategy: 'FIXED', params: { amount: 2.5 } },
     { strategy: 'PERCENTAGE', params: { rate: '-0.1', min: '1' } },
+    { strategy: 'PERCENTAGE', params: { rate: '1.01', min: '1' } },
     { strategy: 'TIERED', params: { tiers: [] } },
     { strategy: 'TIERED', params: { tiers: 'invalid' } },
     { strategy: 'TIERED', params: { tiers: [{ max: '200', fee: '2' }, { min: '201', fee: '4' }] } },

@@ -17,7 +17,7 @@ constructor(
 async pay(cmd: PayBillCommand) {
   await this.wallets.hold(cmd.customerWalletId, cmd.totalAmount, cmd.paymentRef); // throws InsufficientFundsError
   const { fee } = await this.fees.calculate({ billerCode: cmd.billerCode, amount: cmd.amount, at: new Date() });
-  await this.wallets.capture(cmd.customerWalletId, cmd.paymentRef, fee, cmd.agentWalletId, this.fees.commissionFor(fee));
+  await this.wallets.capture(cmd.customerWalletId, cmd.paymentRef, fee, cmd.agentWalletId);
 }
 ```
 
@@ -51,6 +51,28 @@ recorded amounts. Existing ledger rows remain immutable.
 
 Database deadlocks and serialization failures retry the complete transaction
 up to three attempts. Transaction callbacks must contain database work only.
+
+## Commission configuration (P8)
+
+FeeCalculatorPort.commissionFor is asynchronous. Supply the agent wallet ID
+to calculate its commission from the current app_settings rate.
+
+```ts
+const commission = await fees.commissionFor(fee, agentWalletId);
+const noAgentCommission = await fees.commissionFor(fee); // Decimal zero
+```
+
+The rate is seeded as 0.40. Every commission calculation with an agent reads
+PostgreSQL directly. Capture uses this port with its own transaction client
+and computes the commission at capture time. Omit the optional commission
+argument to capture so it calculates the current amount. If M2 supplies an
+amount, it must match the current rate on the first capture. A stale amount
+raises BadRequestException and rolls back. Replays return the original capture
+result even after a rate change. Zero commissions produce no money postings.
+
+The optional third commissionFor argument is a Queryable transaction client,
+following the shared AuditPort convention. Accounts and Wallet accesses
+commission configuration through this port.
 
 Wiring (M2's Nest module): `providers: [{ provide: WALLET_OPERATIONS_PORT, useClass: FakeWalletOperationsAdapter }]`
 in unit tests, and the Postgres adapter from M1's `infrastructure/` in the composition root.

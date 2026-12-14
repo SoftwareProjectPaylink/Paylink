@@ -11,6 +11,8 @@ import { HoldResult, InsufficientFundsError } from '../domain/ports';
 import { GuardedWallet } from './guarded-wallet';
 import { WalletReads } from './wallet-reads';
 import { WalletWriter } from './wallet-writer';
+import { FeeCalculator } from '../../fees-commissions/application/fee-calculator';
+import { FeeStrategyFactory } from '../../fees-commissions/domain/fee-strategy.factory';
 
 jest.setTimeout(60000);
 
@@ -68,10 +70,11 @@ describe('Hard case 4: real concurrent wallet holds', () => {
   let pool: Pool;
   let reads: WalletReads;
   let audit: PostgresAuditAdapter;
+  let fees: FeeCalculator;
   const amount = new Decimal('10.01');
 
   function locked(tx: TransactionService) {
-    return new GuardedWallet(tx, reads, (db, blocked) => new WalletWriter(db, reads, audit, blocked));
+    return new GuardedWallet(tx, reads, (db, blocked) => new WalletWriter(db, reads, audit, fees, blocked));
   }
 
   async function fixture(k: number) {
@@ -91,6 +94,7 @@ describe('Hard case 4: real concurrent wallet holds', () => {
       statement_timeout: 30000 });
     reads = new WalletReads(pool);
     audit = new PostgresAuditAdapter(pool);
+    fees = new FeeCalculator(pool, new FeeStrategyFactory());
   });
   afterAll(async () => { await pool?.end(); });
 
@@ -132,7 +136,7 @@ describe('Hard case 4: real concurrent wallet holds', () => {
       const outcomes: Outcome[] = await Promise.all(refs.map(async ref => {
         try {
           const result = mode === 'locked' ? await service.hold(wallet, amount, ref) :
-            await tx.withTransaction(db => new WalletWriter(db, baseline, audit).hold(wallet, amount, ref));
+            await tx.withTransaction(db => new WalletWriter(db, baseline, audit, fees).hold(wallet, amount, ref));
           return { result };
         } catch (error) { return { error }; }
       }));

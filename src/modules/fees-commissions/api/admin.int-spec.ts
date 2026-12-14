@@ -66,6 +66,11 @@ describe('Admin configuration and agent commission (PostgreSQL)', () => {
       await request('PUT', '/admin/settings/commission_rate', 200, admin, { value: '0.25', reason: 'Rate change' });
       expect((await fees.commissionFor(new Decimal('2.50'), agentWallet)).toFixed(2)).toBe('0.63');
       expect((await fees.commissionFor(new Decimal('2.50'))).toFixed(2)).toBe('0.00');
+      const audit = (await db.query("SELECT actor,metadata FROM audit_log WHERE entity_id='commission_rate' AND action='settings.update' ORDER BY id DESC LIMIT 1")).rows[0];
+      expect(audit).toMatchObject({ actor: admin, metadata: {
+        old: { commission_rate: '0.40', agent_commission_percent: '40' },
+        new: { commission_rate: '0.25', agent_commission_percent: '25' },
+      } });
       const settings = await request('GET', '/admin/settings', 200);
       expect(settings).toEqual(expect.arrayContaining([
         expect.objectContaining({ key: 'agent_commission_percent', value: '25' }),
@@ -105,6 +110,8 @@ describe('Admin configuration and agent commission (PostgreSQL)', () => {
     const id = rules.find((rule: { billerCode: string }) => rule.billerCode === 'NETCO').id;
     await request('PUT', '/admin/fee-rules/' + id, 400, admin, { strategy: 'TIERED', active: true, reason: 'bad',
       params: { tiers: [{ max: '200', fee: '2' }, { max: '100', fee: '4' }] } });
+    await request('PUT', '/admin/fee-rules/' + id, 400, admin, { strategy: 'PERCENTAGE', active: true, reason: 'bad',
+      params: { rate: '1.01', min: '1' } });
     await request('POST', '/admin/promotions', 400, admin, { billerCode: 'NETCO',
       startsAt: '2020-01-02T00:00:00Z', endsAt: '2020-01-01T00:00:00Z', active: true, reason: 'bad' });
     await request('PUT', '/admin/settings/unknown', 404, admin, { value: '1', reason: 'unknown' });
@@ -135,6 +142,8 @@ describe('Admin configuration and agent commission (PostgreSQL)', () => {
     try {
       await request('PUT', '/admin/settings/commission_rate', 500, admin, { value: '0.1', reason: 'rollback' });
       expect((await fees.commissionFor(new Decimal('2.50'), agentWallet)).toFixed(2)).toBe('1.00');
+      expect((await db.query("SELECT value FROM app_settings WHERE key='agent_commission_percent'")).rows)
+        .toEqual([{ value: '40' }]);
     } finally { spy.mockRestore(); }
     await wallets.credit(agentWallet, new Decimal('10'), 'Fixture', randomUUID());
     const ref = randomUUID();
@@ -150,5 +159,36 @@ describe('Admin configuration and agent commission (PostgreSQL)', () => {
       .toEqual([{ commission_amount: '1.00' }]);
     expect((await db.query("SELECT amount FROM ledger_entries WHERE payment_ref=$1 AND entry_type='COMMISSION'", [ref])).rows)
       .toEqual([{ amount: '1.00' }]);
+  });
+
+  it('calculates capture commission from the current rate, preserves replay and skips zero movements', async () => {
+    const account = randomUUID(), wallet = randomUUID();
+    await db.query(`INSERT INTO accounts(id,type,full_name,phone,verification_level,status)
+      VALUES ($1,'customer','Commission fixture',$2,'basic','active')`, [account, account]);
+    await db.query('INSERT INTO wallets(id,account_id) VALUES ($1,$2)', [wallet, account]);
+    await wallets.credit(wallet, new Decimal('30'), 'Fixture', randomUUID());
+    try {
+      for (const [rate, expected] of [['0', '0.00'], ['0.25', '0.63'], ['1', '2.50']]) {
+        await request('PUT', '/admin/settings/commission_rate', 200, admin, { value: rate, reason: 'Commission test' });
+        const ref = randomUUID();
+        await wallets.hold(wallet, new Decimal('5'), ref);
+        if (rate === '0.25') {
+          await expect(wallets.capture(wallet, ref, new Decimal('2.50'), agentWallet, new Decimal('1')))
+            .rejects.toThrow(/current rate/);
+        }
+        const captured = await wallets.capture(wallet, ref, new Decimal('2.50'), agentWallet);
+        expect(captured.commissionAmount?.toFixed(2)).toBe(expected);
+        const entries = (await db.query("SELECT amount FROM ledger_entries WHERE payment_ref=$1 AND entry_type='COMMISSION'", [ref])).rows;
+        expect(entries).toEqual(rate === '0' ? [] : [{ amount: expected }]);
+        await request('PUT', '/admin/settings/commission_rate', 200, admin, { value: '0.4', reason: 'Change after capture' });
+        expect(await wallets.capture(wallet, ref, new Decimal('2.50'), agentWallet)).toEqual(captured);
+      }
+      const ref = randomUUID();
+      await wallets.hold(wallet, new Decimal('5'), ref);
+      expect((await wallets.capture(wallet, ref, new Decimal('2.50'))).commissionAmount?.toFixed(2)).toBe('0.00');
+      expect((await db.query('SELECT id FROM commissions WHERE payment_ref=$1', [ref])).rowCount).toBe(0);
+    } finally {
+      await request('PUT', '/admin/settings/commission_rate', 200, admin, { value: '0.40', reason: 'Restore fixture' });
+    }
   });
 });

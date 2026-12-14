@@ -1,7 +1,8 @@
-import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import Decimal from 'decimal.js';
 import type { Pool } from 'pg';
 import { PG_POOL } from '../../../common/db/db.tokens';
+import { Queryable } from '../../../common/db/queryable';
 import { CalculateFeeParams, FeeCalculatorPort } from '../domain/ports/fee-calculator.port';
 import { assertAmount, PromotionDecorator } from '../domain/fee-strategy';
 import { configuredDecimal, FeeStrategyFactory } from '../domain/fee-strategy.factory';
@@ -12,19 +13,13 @@ type FeeConfiguration = {
 };
 
 @Injectable()
-export class FeeCalculator implements FeeCalculatorPort, OnModuleInit {
-  private commissionRate?: Decimal;
+export class FeeCalculator implements FeeCalculatorPort {
   constructor(@Inject(PG_POOL) private readonly db: Pool, private readonly factory: FeeStrategyFactory) {}
 
   private rate(value: unknown) {
     const rate = configuredDecimal(value);
     if (rate.gt('1')) throw new Error('Commission rate must be between zero and one');
     return rate;
-  }
-
-  async onModuleInit() {
-    const { rows } = await this.db.query("SELECT value FROM app_settings WHERE key='commission_rate'");
-    this.commissionRate = this.rate(rows[0]?.value);
   }
 
   async calculate({ billerCode, amount, at }: CalculateFeeParams) {
@@ -44,14 +39,15 @@ export class FeeCalculator implements FeeCalculatorPort, OnModuleInit {
     } : undefined;
     const decorated = new PromotionDecorator(strategy, promotion, at);
     const fee = decorated.calculate(amount);
-    const rate = this.rate(row.commission_rate);
-    this.commissionRate = rate;
+    this.rate(row.commission_rate);
     return { fee, ruleApplied: decorated.applies ? 'PROMOTION_ZERO_FEE' : row.strategy };
   }
 
-  commissionFor(fee: Decimal): Decimal {
+  async commissionFor(fee: Decimal, agentWalletId?: string, client: Queryable = this.db): Promise<Decimal> {
     assertAmount(fee);
-    if (!this.commissionRate) throw new Error('Fee calculator has not loaded its configuration');
-    return fee.times(this.commissionRate).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    if (!agentWalletId) return new Decimal('0');
+    const { rows } = await client.query("SELECT value FROM app_settings WHERE key='commission_rate'");
+    const rate = this.rate((rows[0] as { value: string } | undefined)?.value);
+    return fee.times(rate).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
   }
 }

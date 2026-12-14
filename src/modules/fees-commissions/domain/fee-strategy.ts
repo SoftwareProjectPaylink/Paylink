@@ -23,6 +23,7 @@ export class FixedFeeStrategy implements FeeStrategy {
 export class PercentageFeeStrategy implements FeeStrategy {
   constructor(private readonly rate: Decimal, private readonly minimum: Decimal) {
     assertAmount(rate);
+    if (rate.gt('1')) throw new Error('Percentage rate must be between zero and one');
     assertAmount(minimum);
   }
   calculate(amount: Decimal) {

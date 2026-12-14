@@ -63,12 +63,12 @@ describe('FeeCalculator through the P2 port (PostgreSQL)', () => {
   });
 
   it('uses edited parameters and commission configuration on the next calculation', async () => {
-    expect(calculator.commissionFor(new Decimal('2.50')).toFixed(2)).toBe('1.00');
+    expect((await calculator.commissionFor(new Decimal('2.50'), 'agent-wallet')).toFixed(2)).toBe('1.00');
     try {
       await db.query(`UPDATE fee_rules SET params='{"amount":"3.75"}' WHERE biller_code='ELECTROCO'`);
       await db.query("UPDATE app_settings SET value='0.25' WHERE key='commission_rate'");
       expect((await calculate('ELECTROCO', '100')).fee.toFixed(2)).toBe('3.75');
-      expect(calculator.commissionFor(new Decimal('2.50')).toFixed(2)).toBe('0.63');
+      expect((await calculator.commissionFor(new Decimal('2.50'), 'agent-wallet')).toFixed(2)).toBe('0.63');
     } finally {
       await db.query(`UPDATE fee_rules SET params='{"amount":"2.50"}' WHERE biller_code='ELECTROCO'`);
       await db.query("UPDATE app_settings SET value='0.40' WHERE key='commission_rate'");
@@ -93,7 +93,7 @@ describe('FeeCalculator through the P2 port (PostgreSQL)', () => {
 
   it('rejects invalid commission settings and commission inputs', async () => {
     await expect(calculate('TOUPNET', 'Infinity')).rejects.toThrow();
-    expect(() => calculator.commissionFor(new Decimal('-1'))).toThrow();
+    await expect(calculator.commissionFor(new Decimal('-1'), 'agent-wallet')).rejects.toThrow();
     try {
       await db.query("UPDATE app_settings SET value='1.01' WHERE key='commission_rate'");
       await expect(calculate('TOUPNET', '100')).rejects.toThrow();

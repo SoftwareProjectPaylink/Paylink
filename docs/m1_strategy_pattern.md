@@ -72,12 +72,13 @@ The production calculator performs one query per calculation, making configurati
 edits visible on the next call. This adds a database dependency and query cost.
 It validates configuration even when an active promotion would waive the fee.
 
-The P2 commissionFor method is synchronous. The calculator initializes its
-commission rate from app_settings during module startup and refreshes it on
-each successful calculate call. commissionFor uses the most recently loaded
-rate. M2 should calculate the fee before deriving its commission. Associating a
-commission rate with a saved payment quote would require an explicit port change
-if commission settings can change while quotes are in progress.
+P8 extends the P2 commissionFor method to return Promise<Decimal> and accept
+an optional agent wallet ID. With no agent it returns zero. With an agent it
+reads app_settings on every invocation, eliminating the earlier rate snapshot.
+Wallet capture uses this port with the capture transaction client and computes
+the current commission. M2 can request an estimate with
+await fees.commissionFor(fee, agentWalletId) and omit the optional commission
+argument on capture. An explicitly supplied stale amount fails validation.
 
 Pure calculations produce no money movements. Wallet capture owns posting fees,
 commissions and the transaction's audit record.
@@ -98,3 +99,32 @@ The complete verification run passed 84 unit tests, 66 PostgreSQL integration
 tests, build and lint. Integration coverage of the new strategy, factory and
 calculator files was 98.87% of lines. RED tests are recorded in 0400c10 and
 3000bba, the naive GREEN version in 6d77fa8, and the Strategy refactor in 50f8062.
+
+## P8 admin configuration
+
+The six admin endpoints in src/modules/fees-commissions/api/admin.controller.ts
+list settings and fee rules, edit each, and create or edit promotions.
+Writes require a reason and record actor, old values and new values through
+AuditPort in the same transaction. Reads also record an audit entry.
+The common ActorGuard checks the persisted admin role and active status.
+The development identity header is enabled for development and test environments.
+
+Decimal request values are strings. Commission rates are bounded by zero and
+one. The legacy agent_commission_percent setting is synchronized with
+commission_rate within the same audited update. Fee parameters use the
+Strategy factory's validation, including sorted contiguous tiers. Promotion
+dates include a timezone and use inclusive bounds with start no later than end.
+Unknown settings and missing rule or promotion IDs are rejected.
+
+Every subsequent calculation reads the committed configuration from PostgreSQL.
+Capture records a positive commission row and ledger credit in its transaction
+with an idempotent payment reference. Zero commission, including a zero fee or
+absent agent, produces no commission row or ledger entry because those tables
+require positive amounts. Capture still records its result and audit.
+
+P8 verification passed 85 unit tests and 78 PostgreSQL integration tests.
+The covered fee application files had 95.53% line coverage, including 100%
+for FeeCalculator and 94.8% for AdminConfiguration. Tests exercise API-driven
+fee and rate changes, old/new audit data, role denial, validation errors,
+audit-failure rollback, zero/full commission rates, stale estimates and
+simultaneous capture replay. Build and lint passed.

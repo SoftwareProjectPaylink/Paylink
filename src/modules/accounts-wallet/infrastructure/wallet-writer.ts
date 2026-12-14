@@ -6,6 +6,7 @@ import { Queryable } from '../../../common/db/queryable';
 import { DuplicateReferenceError, FailedPaymentDecision, RefundDecision, InsufficientFundsError,
   WalletBlockedError, WalletOperationsPort } from '../domain/ports';
 import { WalletReads } from './wallet-reads';
+import { FeeCalculatorPort } from '../../fees-commissions/domain/ports/fee-calculator.port';
 
 type Hold = {
   wallet_id: string; amount: string; status: 'ACTIVE' | 'RELEASED' | 'CAPTURED';
@@ -29,7 +30,7 @@ function money(value: Decimal, allowZero = false) {
 // Each instance uses the client already holding the payer wallet lock.
 export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
   constructor(private readonly db: Queryable, private readonly reads: WalletReads,
-    private readonly audit: AuditPort, private readonly blocked = false) {}
+    private readonly audit: AuditPort, private readonly fees: FeeCalculatorPort, private readonly blocked = false) {}
 
   private assertNewMovement(wallet: string) {
     if (this.blocked) throw new WalletBlockedError(wallet);
@@ -144,21 +145,13 @@ export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
   }
 
   private async resolveCommission(feeAmount: Decimal, agentWalletId?: string, commissionAmount?: Decimal) {
-    if (agentWalletId) {
-      await this.agent(agentWalletId);
-      if (commissionAmount === undefined) {
-        const rate = await this.one<{ value: string }>("SELECT value FROM app_settings WHERE key='commission_rate'", []);
-        if (!rate) throw new Error('Missing commission_rate');
-        commissionAmount = feeAmount.times(rate.value).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-      }
-    }
+    if (agentWalletId) await this.agent(agentWalletId);
+    const expected = await this.fees.commissionFor(feeAmount, agentWalletId, this.db);
     if (commissionAmount !== undefined) {
       money(commissionAmount, true);
-      if (commissionAmount.gt(feeAmount) || (!agentWalletId && !commissionAmount.isZero())) {
-        throw new BadRequestException('Invalid commission for this hold');
-      }
+      if (!commissionAmount.eq(expected)) throw new BadRequestException('Commission does not match the current rate');
     }
-    return commissionAmount;
+    return expected;
   }
 
   private async distributeFee(paymentRef: string, fee: Decimal, agentWalletId?: string, commission?: Decimal) {
