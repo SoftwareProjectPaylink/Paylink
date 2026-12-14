@@ -6,7 +6,7 @@ import { Reflector } from '@nestjs/core';
 import type { Pool } from 'pg';
 import { PG_POOL } from '../../../common/db/db.tokens';
 
-type Role = 'customer' | 'admin' | 'support';
+type Role = 'customer' | 'agent' | 'admin' | 'support';
 export type Actor = { id: string; type: Role };
 export const Roles = (...roles: Role[]) => SetMetadata('accounts.roles', roles);
 export const CurrentActor = createParamDecorator((_: unknown, ctx: ExecutionContext): Actor =>
