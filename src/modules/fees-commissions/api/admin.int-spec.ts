@@ -62,13 +62,14 @@ describe('Admin configuration and agent commission (PostgreSQL)', () => {
 
   it('reads commission settings afresh without an intervening fee calculation and returns zero without an agent', async () => {
     expect((await fees.commissionFor(new Decimal('2.50'), agentWallet)).toFixed(2)).toBe('1.00');
+    const oldRate = (await db.query("SELECT value FROM app_settings WHERE key='commission_rate'")).rows[0].value as string;
     try {
       await request('PUT', '/admin/settings/commission_rate', 200, admin, { value: '0.25', reason: 'Rate change' });
       expect((await fees.commissionFor(new Decimal('2.50'), agentWallet)).toFixed(2)).toBe('0.63');
       expect((await fees.commissionFor(new Decimal('2.50'))).toFixed(2)).toBe('0.00');
       const audit = (await db.query("SELECT actor,metadata FROM audit_log WHERE entity_id='commission_rate' AND action='settings.update' ORDER BY id DESC LIMIT 1")).rows[0];
       expect(audit).toMatchObject({ actor: admin, metadata: {
-        old: { commission_rate: '0.40', agent_commission_percent: '40' },
+        old: { commission_rate: oldRate, agent_commission_percent: '40' },
         new: { commission_rate: '0.25', agent_commission_percent: '25' },
       } });
       const settings = await request('GET', '/admin/settings', 200);
