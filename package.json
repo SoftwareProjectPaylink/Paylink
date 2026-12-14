@@ -10,6 +10,9 @@
     "test": "jest",
     "test:cov": "jest --coverage",
     "test:int": "jest --config test/jest-int.json --runInBand",
+    "test:db": "docker compose -p paylink-integration -f compose.test.yml up -d --wait test-db",
+    "test:db:stop": "docker compose -p paylink-integration -f compose.test.yml stop test-db",
+    "test:int:docker": "npm run test:db && npm run test:int --",
     "migrate:up": "node-pg-migrate up -m migrations",
     "migrate:down": "node-pg-migrate down -m migrations",
     "migrate:create": "node-pg-migrate create -j sql -m migrations"

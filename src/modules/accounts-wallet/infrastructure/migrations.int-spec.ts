@@ -17,6 +17,7 @@ import path from 'path';
 import { Pool } from 'pg';
 import { runner } from 'node-pg-migrate';
 import { createPoolConfig } from '../../../common/db/db.config';
+import { resetTestSchema, testDatabaseUrl } from '../../../common/db/test-database';
 
 const MIGRATIONS_DIR = path.join(__dirname, '..', '..', '..', '..', 'migrations');
 
@@ -41,7 +42,7 @@ describe('M1 Migrations', () => {
 
   const runUp = async (): Promise<void> => {
     await runner({
-      databaseUrl: process.env.DATABASE_URL ?? '',
+      databaseUrl: testDatabaseUrl(process.env.DATABASE_URL),
       dir: MIGRATIONS_DIR,
       direction: 'up',
       migrationsTable: 'pgmigrations',
@@ -56,7 +57,7 @@ describe('M1 Migrations', () => {
       await pool.query('SELECT COUNT(*)::int AS n FROM pgmigrations')
     ).rows[0].n;
     await runner({
-      databaseUrl: process.env.DATABASE_URL ?? '',
+      databaseUrl: testDatabaseUrl(process.env.DATABASE_URL),
       dir: MIGRATIONS_DIR,
       direction: 'down',
       count: Math.max(applied, 1),
@@ -66,11 +67,12 @@ describe('M1 Migrations', () => {
   };
 
   const cleanDb = async (): Promise<void> => {
-    // Drop the entire public schema and recreate it so functions, triggers,
-    // tables and pgmigrations are completely wiped between tests.
-    await pool.query('DROP SCHEMA IF EXISTS public CASCADE');
-    await pool.query('CREATE SCHEMA public');
-    await pool.query('GRANT ALL ON SCHEMA public TO PUBLIC');
+    const client = await pool.connect();
+    try {
+      await resetTestSchema(client);
+    } finally {
+      client.release();
+    }
   };
 
   const insertAccount = async (

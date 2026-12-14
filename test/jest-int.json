@@ -4,5 +4,5 @@
   "moduleFileExtensions": ["js", "json", "ts"],
   "testRegex": "src/.*\\.int-spec\\.ts$",
   "transform": { "^.+\\.ts$": "ts-jest" },
-  "globalSetup": "<rootDir>/test/int-global-setup.js"
+  "globalSetup": "<rootDir>/test/int-global-setup.ts"
 }
