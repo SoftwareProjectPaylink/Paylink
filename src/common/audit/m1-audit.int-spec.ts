@@ -220,7 +220,8 @@ describe('M1 audit completeness and atomicity (PostgreSQL)', () => {
 
   it.each([7, 20261215, 4294967295])('covers every ledger entry after a random sequence with seed %i', async seed => {
     let state = seed >>> 0;
-    const next = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state; };
+    // Use high bits so adjacent choices do not follow the LCG's low-bit cycle.
+    const next = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state >>> 16; };
     const account = await customer(), wallet = account.walletId;
     for (let index = 0; index < 40; index++) {
       const ref = randomUUID();
@@ -255,6 +256,27 @@ describe('M1 audit completeness and atomicity (PostgreSQL)', () => {
         VALUES ($1,'AVAILABLE','ADJUSTMENT','1.00',$2,'test','Unaudited negative control') RETURNING id::text`, [account.walletId, ref]);
       const missing = await client.query(report());
       expect(missing.rows.map(row => row.id)).toEqual([inserted.rows[0].id]);
+    } finally { await client.query('ROLLBACK'); client.release(); }
+    expect((await db.query(report())).rows).toEqual([]);
+  });
+
+  it('recognizes historical capture audits across payer, system and agent wallets', async () => {
+    const account = await customer(), ref = randomUUID();
+    await wallets.hold(account.walletId, amount('10'), ref);
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const system = (await client.query(`SELECT w.id FROM wallets w JOIN accounts a ON a.id=w.account_id
+        WHERE a.type='system'`)).rows[0].id as string;
+      await client.query(`INSERT INTO ledger_entries(wallet_id,payment_ref,entry_type,bucket,amount,created_by,reason)
+        VALUES ($1,$4,'CAPTURE','HELD','10','payments','Historical capture'),
+               ($2,$4,'FEE_INCOME','AVAILABLE','2.50','payments','Historical gross fee'),
+               ($3,$4,'COMMISSION','AVAILABLE','1.00','payments','Historical commission')`,
+      [account.walletId, system, agentWallet, ref]);
+      await client.query(`INSERT INTO audit_log(actor,action,entity_type,entity_id,reason,metadata)
+        VALUES ('payments','wallet.capture','wallet',$1,'Historical capture',jsonb_build_object('paymentRef',$2::text))`,
+      [account.walletId, ref]);
+      expect((await client.query(report())).rows).toEqual([]);
     } finally { await client.query('ROLLBACK'); client.release(); }
     expect((await db.query(report())).rows).toEqual([]);
   });
