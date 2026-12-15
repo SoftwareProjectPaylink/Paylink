@@ -1,4 +1,7 @@
-import { Module } from '@nestjs/common';
+import { Module, Provider } from '@nestjs/common';
+import { BillerCallbacksModule } from './biller-integration/callbacks/biller-callbacks.module';
+import { BillerIntegrationModule } from './biller-integration/biller-integration.module';
+import { BILLER_GATEWAY } from './biller-integration/ports/biller-gateway.port';
 import { AuditModule } from './common/audit/audit.module';
 import { DbModule } from './common/db/db.module';
 import { HealthController } from './health.controller';
@@ -12,12 +15,32 @@ if (fakePaymentEnabled && !['development', 'test'].includes(process.env.NODE_ENV
   throw new Error('Fake payment integrations are only allowed in development or test');
 }
 
-const paymentModules = fakePaymentEnabled
-  ? [PaymentProcessingModule.register({ providers: fakePaymentIntegrationProviders() })]
-  : [];
+// PAYLINK_USE_REAL_BILLERS=true keeps every fake adapter EXCEPT the biller gateway: payments go to
+// the real biller adapters (ElectroCo, AquaCo, TopUpNet) and TopUpNet callbacks reach payment
+// processing. The other modules have no real adapters yet, so it needs the fake mode too.
+const realBillersEnabled = process.env.PAYLINK_USE_REAL_BILLERS === 'true';
+if (realBillersEnabled && !fakePaymentEnabled) {
+  throw new Error('PAYLINK_USE_REAL_BILLERS needs PAYLINK_USE_FAKE_INTEGRATIONS=true');
+}
+
+function paymentModules() {
+  if (!fakePaymentEnabled) return [];
+
+  const providers: Provider[] = fakePaymentIntegrationProviders().filter(
+    provider => !(realBillersEnabled && (provider as { provide?: unknown }).provide === BILLER_GATEWAY),
+  );
+  const paymentModule = PaymentProcessingModule.register({
+    imports: realBillersEnabled ? [BillerIntegrationModule] : [],
+    providers,
+  });
+  // Pass the SAME paymentModule object to both, so Nest builds the payment module only once.
+  return realBillersEnabled
+    ? [paymentModule, BillerCallbacksModule.register({ imports: [paymentModule] })]
+    : [paymentModule];
+}
 
 @Module({
-  imports: [DbModule, AuditModule, AccountsModule, FeesModule, ...paymentModules],
+  imports: [DbModule, AuditModule, AccountsModule, FeesModule, ...paymentModules()],
   controllers: [HealthController],
 })
 export class AppModule {}
