@@ -11,6 +11,8 @@
     "test:unit": "jest --runInBand",
     "test:integration": "npm run test:int --",
     "test:cov": "jest --config test/jest-coverage.cjs --runInBand",
+    "test:load": "node load/run.cjs",
+    "test:load:check": "node load/run.cjs --check-ledger",
     "test:int": "jest --config test/jest-int.json --runInBand",
     "test:db": "docker compose -p paylink-integration -f compose.test.yml up -d --wait test-db",
     "test:db:stop": "docker compose -p paylink-integration -f compose.test.yml stop test-db",
