@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js';
+import { assertAmount } from '../../domain/fee-strategy';
 import {
   FeeCalculatorPort,
   CalculateFeeParams,
@@ -82,7 +83,9 @@ export class FakeFeeCalculatorAdapter implements FeeCalculatorPort {
     };
   }
 
-  public commissionFor(fee: Decimal): Decimal {
+  public async commissionFor(fee: Decimal, agentWalletId?: string): Promise<Decimal> {
+    assertAmount(fee);
+    if (!agentWalletId) return new Decimal('0');
     // Agent commission = 40% of the service fee
     return fee.times(new Decimal('0.40')).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
   }

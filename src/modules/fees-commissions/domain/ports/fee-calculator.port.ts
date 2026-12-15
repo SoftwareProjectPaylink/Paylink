@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js';
+import type { Queryable } from '../../../../common/db/queryable';
 
 export const FEE_CALCULATOR_PORT = Symbol('FEE_CALCULATOR_PORT');
 
@@ -15,5 +16,6 @@ export interface FeeCalculationResult {
 
 export interface FeeCalculatorPort {
   calculate(params: CalculateFeeParams): Promise<FeeCalculationResult>;
-  commissionFor(fee: Decimal): Decimal;
+  /** Pass the capture client to read settings in the same transaction. */
+  commissionFor(fee: Decimal, agentWalletId?: string, client?: Queryable): Promise<Decimal>;
 }

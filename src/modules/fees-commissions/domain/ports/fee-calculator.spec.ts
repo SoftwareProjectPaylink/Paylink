@@ -79,9 +79,10 @@ describe('FeeCalculatorPort & FakeFeeCalculatorAdapter', () => {
     expect(res.ruleApplied).toContain('PROMOTION_ZERO_FEE');
   });
 
-  it('should calculate agent commission as 40% of service fee', () => {
-    const commission = adapter.commissionFor(new Decimal('2.50'));
+  it('should calculate agent commission as 40% of service fee', async () => {
+    const commission = await adapter.commissionFor(new Decimal('2.50'), 'agent-wallet');
     // 40% of 2.50 = 1.00 EGP
     expect(commission.equals(new Decimal('1.00'))).toBe(true);
+    expect((await adapter.commissionFor(new Decimal('2.50'))).isZero()).toBe(true);
   });
 });

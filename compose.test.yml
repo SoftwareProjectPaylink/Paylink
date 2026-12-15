@@ -2,6 +2,8 @@ name: paylink-integration
 services:
   test-db:
     image: postgres:16-alpine
+    # P6 opens 100 simultaneous transactions plus migration/observer connections.
+    command: ["postgres", "-c", "max_connections=150"]
     environment:
       POSTGRES_USER: paylink_runner
       POSTGRES_PASSWORD: local_test_only

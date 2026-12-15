@@ -6,6 +6,7 @@ import { Queryable } from '../../../common/db/queryable';
 import { DuplicateReferenceError, FailedPaymentDecision, RefundDecision, InsufficientFundsError,
   WalletBlockedError, WalletOperationsPort } from '../domain/ports';
 import { WalletReads } from './wallet-reads';
+import { FeeCalculatorPort } from '../../fees-commissions/domain/ports/fee-calculator.port';
 
 type Hold = {
   wallet_id: string; amount: string; status: 'ACTIVE' | 'RELEASED' | 'CAPTURED';
@@ -28,8 +29,9 @@ function money(value: Decimal, allowZero = false) {
 
 // Each instance uses the client already holding the payer wallet lock.
 export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
+  private readonly ledgerEntryIds: string[] = [];
   constructor(private readonly db: Queryable, private readonly reads: WalletReads,
-    private readonly audit: AuditPort, private readonly blocked = false) {}
+    private readonly audit: AuditPort, private readonly fees: FeeCalculatorPort, private readonly blocked = false) {}
 
   private assertNewMovement(wallet: string) {
     if (this.blocked) throw new WalletBlockedError(wallet);
@@ -41,15 +43,16 @@ export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
 
   private async entry(wallet: string, ref: string, type: string, bucket: 'AVAILABLE' | 'HELD',
     amount: string, actor = 'payments', reason = type) {
-    const row = await this.one<{ created_at: Date }>(`INSERT INTO ledger_entries
+    const row = await this.one<{ id: string; created_at: Date }>(`INSERT INTO ledger_entries
       (wallet_id,payment_ref,entry_type,bucket,amount,created_by,reason)
-      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING created_at`, [wallet, ref, type, bucket, amount, actor, reason]);
+      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id::text,created_at`, [wallet, ref, type, bucket, amount, actor, reason]);
+    this.ledgerEntryIds.push(row!.id);
     return row!.created_at;
   }
 
   private record(wallet: string, ref: string, action: string, reason: string, actor = 'payments') {
     return this.audit.record({ actor, action: 'wallet.' + action, entityType: 'wallet',
-      entityId: wallet, reason, metadata: { paymentRef: ref } }, this.db);
+      entityId: wallet, reason, metadata: { paymentRef: ref, ledgerEntryIds: this.ledgerEntryIds } }, this.db);
   }
 
   private async loadHold(ref: string, wallet?: string) {
@@ -139,26 +142,18 @@ export class WalletWriter implements Omit<WalletOperationsPort, 'getBalance'> {
     this.confirmFailure(decision);
     const row = await this.loadHold(paymentRef, walletId);
     const releasedAt = await this.releaseHold(row, paymentRef);
-    if (row.status === 'ACTIVE') await this.record(walletId, paymentRef, 'release', 'Release reserved funds');
+    if (row.status === 'ACTIVE') await this.record(walletId, paymentRef, 'release', decision!.reason);
     return { success: true, walletId, paymentRef, releasedAt };
   }
 
   private async resolveCommission(feeAmount: Decimal, agentWalletId?: string, commissionAmount?: Decimal) {
-    if (agentWalletId) {
-      await this.agent(agentWalletId);
-      if (commissionAmount === undefined) {
-        const rate = await this.one<{ value: string }>("SELECT value FROM app_settings WHERE key='commission_rate'", []);
-        if (!rate) throw new Error('Missing commission_rate');
-        commissionAmount = feeAmount.times(rate.value).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-      }
-    }
+    if (agentWalletId) await this.agent(agentWalletId);
+    const expected = await this.fees.commissionFor(feeAmount, agentWalletId, this.db);
     if (commissionAmount !== undefined) {
       money(commissionAmount, true);
-      if (commissionAmount.gt(feeAmount) || (!agentWalletId && !commissionAmount.isZero())) {
-        throw new BadRequestException('Invalid commission for this hold');
-      }
+      if (!commissionAmount.eq(expected)) throw new BadRequestException('Commission does not match the current rate');
     }
-    return commissionAmount;
+    return expected;
   }
 
   private async distributeFee(paymentRef: string, fee: Decimal, agentWalletId?: string, commission?: Decimal) {
