@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js';
+import type { Queryable } from '../../../../common/db/queryable';
 export * from './wallet-errors';
 
 export const WALLET_OPERATIONS_PORT = Symbol('WALLET_OPERATIONS_PORT');
@@ -65,15 +66,27 @@ export type RefundDecision = FailedPaymentDecision | {
 
 export interface WalletOperationsPort {
   getBalance(walletId: string): Promise<WalletBalance>;
-  hold(walletId: string, amount: Decimal, paymentRef: string): Promise<HoldResult>;
-  release(walletId: string, paymentRef: string, decision?: FailedPaymentDecision): Promise<ReleaseResult>;
+  hold(walletId: string, amount: Decimal, paymentRef: string, transaction?: Queryable): Promise<HoldResult>;
+  release(
+    walletId: string,
+    paymentRef: string,
+    decision?: FailedPaymentDecision,
+    transaction?: Queryable,
+  ): Promise<ReleaseResult>;
   capture(
     walletId: string,
     paymentRef: string,
     feeAmount: Decimal,
     agentWalletId?: string,
     commissionAmount?: Decimal,
+    transaction?: Queryable,
   ): Promise<CaptureResult>;
-  credit(walletId: string, amount: Decimal, reason: string, ref: string): Promise<CreditResult>;
-  refund(paymentRef: string, decision?: RefundDecision): Promise<RefundResult>;
+  credit(
+    walletId: string,
+    amount: Decimal,
+    reason: string,
+    ref: string,
+    transaction?: Queryable,
+  ): Promise<CreditResult>;
+  refund(paymentRef: string, decision?: RefundDecision, transaction?: Queryable): Promise<RefundResult>;
 }
