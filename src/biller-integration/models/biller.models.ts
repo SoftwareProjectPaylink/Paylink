@@ -13,7 +13,8 @@ export enum BillerPaymentOutcome {
 
 export interface BillerInquiryRequest {
     billerCode: string,
-    customerReference: string
+    customerReference: string,
+    signal?: AbortSignal
 }
 
 export interface BillerInquiryResult {
@@ -26,12 +27,14 @@ export interface BillerPaymentRequest{
     amount: string,
     billerCode: string,
     paymentReference: string,
-    customerReference: string
+    customerReference: string,
+    signal?: AbortSignal
 }
 
 export interface BillerStatusRequest{
     billerCode: string,
-    paymentReference: string
+    paymentReference: string,
+    signal?: AbortSignal
 }
 
 export interface BillerPaymentResult{

@@ -11,6 +11,7 @@ import {
 import { BillerConfig } from '../biller.config';
 import { BILLER_REASON_CODES, mapAquacoError } from '../error-mapping';
 import { escapeXml, getTag } from '../xml.util';
+import { requestSignal } from '../request-signal.util';
 
 // Adapter for the AquaCo biller (XML over HTTP, SOAP style).
 // Differences from ElectroCo:
@@ -26,6 +27,7 @@ export class AquacoAdapter implements BillerGatewayPort {
         try {
             const xml = await this.send(
                 `<GetBill><AccountNo>${escapeXml(request.customerReference)}</AccountNo></GetBill>`,
+                request.signal,
             );
 
             const billAmount = getTag(xml, 'BillAmount');
@@ -55,6 +57,7 @@ export class AquacoAdapter implements BillerGatewayPort {
                     `<PaymentAmount>${escapeXml(request.amount)}</PaymentAmount>` +
                     `<PaymentRef>${escapeXml(request.paymentReference)}</PaymentRef>` +
                     '</PayBill>',
+                request.signal,
             );
 
             if (getTag(xml, 'Result') === 'OK') {
@@ -86,6 +89,7 @@ export class AquacoAdapter implements BillerGatewayPort {
         try {
             const xml = await this.send(
                 `<GetPaymentStatus><PaymentRef>${escapeXml(request.paymentReference)}</PaymentRef></GetPaymentStatus>`,
+                request.signal,
             );
 
             const result = getTag(xml, 'Result');
@@ -109,12 +113,12 @@ export class AquacoAdapter implements BillerGatewayPort {
     // Sends one XML message to AquaCo and returns the answer as text.
     // It throws when there is no usable answer (non-200 status, network error or
     // timeout), so each method can handle all of them in one catch.
-    private async send(body: string): Promise<string> {
+    private async send(body: string, callerSignal?: AbortSignal): Promise<string> {
         const response = await fetch(`${this.config.aquacoUrl}/service`, {
             method: 'POST',
             headers: { 'Content-Type': 'text/xml' },
             body,
-            signal: AbortSignal.timeout(this.config.timeoutMs), // give up after timeoutMs
+            signal: requestSignal(this.config.timeoutMs, callerSignal), // our timeout or the caller's cancel
         });
         if (response.status !== 200) {
             throw new Error(`AquaCo answered HTTP ${response.status}`);
