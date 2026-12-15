@@ -26,6 +26,8 @@ const loggingListener: BillerResultListener = {
             inject: [BILLER_CONFIG],
         },
     ],
-    exports: [BILLER_RESULT_LISTENER, TopupnetCallbackHandler],
+    // BILLER_GATEWAY is what M2's payment module injects. It is already wrapped in
+    // TimeoutBillerGateway (see createBillerGateway), so callers never handle timeouts themselves.
+    exports: [BILLER_GATEWAY, BILLER_RESULT_LISTENER, TopupnetCallbackHandler],
 })
 export class BillerIntegrationModule { }
