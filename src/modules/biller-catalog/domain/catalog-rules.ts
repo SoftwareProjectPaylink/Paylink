@@ -34,7 +34,9 @@ export function parseMoneyDecimal(value: string | Decimal, fieldName: string): D
     throw new InvalidCatalogRuleError(`${fieldName} must be a valid decimal`);
   }
   if (!amount.isFinite() || amount.isNegative() || amount.decimalPlaces() > 2) {
-    throw new InvalidCatalogRuleError(`${fieldName} must be a non-negative decimal with at most 2 decimal places`);
+    throw new InvalidCatalogRuleError(
+      `${fieldName} must be a non-negative decimal with at most 2 decimal places`,
+    );
   }
   return amount;
 }
@@ -65,6 +67,59 @@ export function validateAmountForService(
   return amount.gte(minAmount) && amount.lte(maxAmount);
 }
 
+function parseOptionalIntBound(
+  value: unknown,
+  field: string,
+  ruleName: string,
+  minValue: number,
+): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < minValue) {
+    throw new InvalidCatalogRuleError(`input rule '${ruleName}' ${field} must be an integer >= ${minValue}`);
+  }
+  return value;
+}
+
+function parseSingleInputRule(item: unknown, seen: Set<string>): InputFieldRule {
+  if (!item || typeof item !== 'object') {
+    throw new InvalidCatalogRuleError('Each input rule must be an object');
+  }
+  const candidate = item as Record<string, unknown>;
+  const name = typeof candidate.name === 'string' ? candidate.name.trim() : '';
+  if (!name) {
+    throw new InvalidCatalogRuleError('Each input rule must specify a non-empty field name');
+  }
+  if (seen.has(name)) {
+    throw new InvalidCatalogRuleError(`Duplicate input rule field '${name}'`);
+  }
+  seen.add(name);
+
+  const rule: InputFieldRule = { name };
+  if (candidate.required !== undefined) {
+    if (typeof candidate.required !== 'boolean') {
+      throw new InvalidCatalogRuleError(`input rule '${name}' required must be a boolean`);
+    }
+    rule.required = candidate.required;
+  }
+  if (candidate.pattern !== undefined) {
+    if (typeof candidate.pattern !== 'string') {
+      throw new InvalidCatalogRuleError(`input rule '${name}' pattern must be a string`);
+    }
+    try {
+      new RegExp(candidate.pattern);
+    } catch {
+      throw new InvalidCatalogRuleError(`input rule '${name}' has an invalid regex pattern`);
+    }
+    rule.pattern = candidate.pattern;
+  }
+  rule.minLength = parseOptionalIntBound(candidate.minLength, 'minLength', name, 0);
+  rule.maxLength = parseOptionalIntBound(candidate.maxLength, 'maxLength', name, 1);
+  if (rule.minLength !== undefined && rule.maxLength !== undefined && rule.maxLength < rule.minLength) {
+    throw new InvalidCatalogRuleError(`input rule '${name}' maxLength must be >= minLength`);
+  }
+  return rule;
+}
+
 export function parseInputRules(rawRules: string): InputFieldRule[] {
   const trimmed = rawRules.trim();
   if (!trimmed) {
@@ -81,55 +136,7 @@ export function parseInputRules(rawRules: string): InputFieldRule[] {
   }
 
   const seen = new Set<string>();
-  return parsed.map((item) => {
-    if (!item || typeof item !== 'object') {
-      throw new InvalidCatalogRuleError('Each input rule must be an object');
-    }
-    const candidate = item as Record<string, unknown>;
-    const name = typeof candidate.name === 'string' ? candidate.name.trim() : '';
-    if (!name) {
-      throw new InvalidCatalogRuleError('Each input rule must specify a non-empty field name');
-    }
-    if (seen.has(name)) {
-      throw new InvalidCatalogRuleError(`Duplicate input rule field '${name}'`);
-    }
-    seen.add(name);
-
-    const rule: InputFieldRule = { name };
-    if (candidate.required !== undefined) {
-      if (typeof candidate.required !== 'boolean') {
-        throw new InvalidCatalogRuleError(`input rule '${name}' required must be a boolean`);
-      }
-      rule.required = candidate.required;
-    }
-    if (candidate.pattern !== undefined) {
-      if (typeof candidate.pattern !== 'string') {
-        throw new InvalidCatalogRuleError(`input rule '${name}' pattern must be a string`);
-      }
-      try {
-        new RegExp(candidate.pattern);
-      } catch {
-        throw new InvalidCatalogRuleError(`input rule '${name}' has an invalid regex pattern`);
-      }
-      rule.pattern = candidate.pattern;
-    }
-    if (candidate.minLength !== undefined) {
-      if (typeof candidate.minLength !== 'number' || !Number.isInteger(candidate.minLength) || candidate.minLength < 0) {
-        throw new InvalidCatalogRuleError(`input rule '${name}' minLength must be a non-negative integer`);
-      }
-      rule.minLength = candidate.minLength;
-    }
-    if (candidate.maxLength !== undefined) {
-      if (typeof candidate.maxLength !== 'number' || !Number.isInteger(candidate.maxLength) || candidate.maxLength < 1) {
-        throw new InvalidCatalogRuleError(`input rule '${name}' maxLength must be a positive integer`);
-      }
-      rule.maxLength = candidate.maxLength;
-    }
-    if (rule.minLength !== undefined && rule.maxLength !== undefined && rule.maxLength < rule.minLength) {
-      throw new InvalidCatalogRuleError(`input rule '${name}' maxLength must be >= minLength`);
-    }
-    return rule;
-  });
+  return parsed.map((item) => parseSingleInputRule(item, seen));
 }
 
 export function validateServiceInputs(

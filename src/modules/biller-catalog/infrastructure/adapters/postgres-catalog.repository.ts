@@ -62,10 +62,6 @@ function mapService(row: ServiceRow): ServiceRecord {
   };
 }
 
-function isPgUniqueViolation(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && (error as { code?: string }).code === '23505';
-}
-
 @Injectable()
 export class PostgresCatalogRepository implements CatalogRepository {
   constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
@@ -128,9 +124,9 @@ export class PostgresCatalogRepository implements CatalogRepository {
     return rows[0] ? mapService(rows[0] as ServiceRow) : undefined;
   }
 
-  async createBiller(data: CreateBillerData, client?: Queryable): Promise<BillerRecord> {
+  createBiller(data: CreateBillerData, client?: Queryable): Promise<BillerRecord> {
     const db = client ?? this.pool;
-    try {
+    return this.runUnique(async () => {
       const { rows } = await db.query(
         `INSERT INTO billers (id, code, name, integration_style, is_active)
          VALUES ($1, $2, $3, $4, $5)
@@ -138,21 +134,16 @@ export class PostgresCatalogRepository implements CatalogRepository {
         [data.id, data.code, data.name, data.integrationStyle, data.isActive],
       );
       return mapBiller(rows[0] as BillerRow);
-    } catch (error) {
-      if (isPgUniqueViolation(error)) {
-        throw new ConflictException('Biller with this code or name already exists');
-      }
-      throw error;
-    }
+    }, 'Biller with this code or name already exists');
   }
 
-  async updateBiller(
+  updateBiller(
     id: string,
     data: UpdateBillerData,
     client?: Queryable,
   ): Promise<BillerRecord | undefined> {
     const db = client ?? this.pool;
-    try {
+    return this.runUnique(async () => {
       const { rows } = await db.query(
         `UPDATE billers
          SET name = $2, integration_style = $3, is_active = $4
@@ -161,12 +152,7 @@ export class PostgresCatalogRepository implements CatalogRepository {
         [id, data.name, data.integrationStyle, data.isActive],
       );
       return rows[0] ? mapBiller(rows[0] as BillerRow) : undefined;
-    } catch (error) {
-      if (isPgUniqueViolation(error)) {
-        throw new ConflictException('Biller with this name already exists');
-      }
-      throw error;
-    }
+    }, 'Biller with this name already exists');
   }
 
   async setBillerActive(
@@ -185,9 +171,9 @@ export class PostgresCatalogRepository implements CatalogRepository {
     return rows[0] ? mapBiller(rows[0] as BillerRow) : undefined;
   }
 
-  async createService(data: CreateServiceData, client?: Queryable): Promise<ServiceRecord> {
+  createService(data: CreateServiceData, client?: Queryable): Promise<ServiceRecord> {
     const db = client ?? this.pool;
-    try {
+    return this.runUnique(async () => {
       const { rows } = await db.query(
         `INSERT INTO services
            (id, biller_id, name, bill_type, input_rules, requires_inquiry, min_amount, max_amount, is_active)
@@ -207,21 +193,16 @@ export class PostgresCatalogRepository implements CatalogRepository {
         ],
       );
       return mapService(rows[0] as ServiceRow);
-    } catch (error) {
-      if (isPgUniqueViolation(error)) {
-        throw new ConflictException('Service with this name already exists for this biller');
-      }
-      throw error;
-    }
+    }, 'Service with this name already exists for this biller');
   }
 
-  async updateService(
+  updateService(
     id: string,
     data: UpdateServiceData,
     client?: Queryable,
   ): Promise<ServiceRecord | undefined> {
     const db = client ?? this.pool;
-    try {
+    return this.runUnique(async () => {
       const { rows } = await db.query(
         `UPDATE services
          SET name = $2, bill_type = $3, input_rules = $4, requires_inquiry = $5,
@@ -241,12 +222,7 @@ export class PostgresCatalogRepository implements CatalogRepository {
         ],
       );
       return rows[0] ? mapService(rows[0] as ServiceRow) : undefined;
-    } catch (error) {
-      if (isPgUniqueViolation(error)) {
-        throw new ConflictException('Service with this name already exists for this biller');
-      }
-      throw error;
-    }
+    }, 'Service with this name already exists for this biller');
   }
 
   async setServiceActive(
@@ -264,6 +240,17 @@ export class PostgresCatalogRepository implements CatalogRepository {
       [id, isActive],
     );
     return rows[0] ? mapService(rows[0] as ServiceRow) : undefined;
+  }
+
+  private async runUnique<T>(fn: () => Promise<T>, conflictMessage: string): Promise<T> {
+    try {
+      return await fn();
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && (error as { code?: string }).code === '23505') {
+        throw new ConflictException(conflictMessage);
+      }
+      throw error;
+    }
   }
 
   private groupWithServices(billerRows: BillerRow[], serviceRows: ServiceRow[]): BillerWithServices[] {

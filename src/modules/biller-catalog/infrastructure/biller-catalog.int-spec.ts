@@ -142,7 +142,14 @@ describe('Biller Catalog API & Postgres CatalogQuery (PostgreSQL)', () => {
     expect(queried?.maxAmount.equals(new Decimal('10000.00'))).toBe(true);
     await expect(catalogQuery.getService('UNKNOWN_BILLER')).resolves.toBeUndefined();
 
-    // Update service
+    // Update biller and service
+    await request('PUT', `/admin/billers/${createdBiller.id}`, 200, adminId, {
+      name: 'ElectroCo Egypt',
+      integrationStyle: 'REST',
+      isActive: true,
+      reason: 'Update display name',
+    });
+
     await request('PUT', `/admin/services/${createdService.id}`, 200, adminId, {
       name: 'Home Electricity V2',
       billType: 'ELECTRICITY',
@@ -153,6 +160,12 @@ describe('Biller Catalog API & Postgres CatalogQuery (PostgreSQL)', () => {
       isActive: true,
       reason: 'Update bounds',
     });
+
+    // Admin list shows disabled entries too
+    const adminList = await request('GET', '/admin/billers', 200, adminId);
+    const adminElectro = adminList.find((b: { code: string }) => b.code === 'ELECTROCO');
+    expect(adminElectro.name).toBe('ElectroCo Egypt');
+    expect(adminElectro.services).toHaveLength(2);
 
     // Disable biller -> hidden from customer list and CatalogQuery reports active: false
     await request('PATCH', `/admin/billers/${createdBiller.id}/disable`, 200, adminId, {
@@ -189,6 +202,7 @@ describe('Biller Catalog API & Postgres CatalogQuery (PostgreSQL)', () => {
       'biller.create',
       'service.create',
       'service.create',
+      'biller.update',
       'service.update',
       'biller.disable',
       'biller.enable',

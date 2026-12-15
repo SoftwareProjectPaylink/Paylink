@@ -14,28 +14,13 @@ import {
 import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Actor, ActorGuard, CurrentActor, Roles } from '../../../common/auth/actor.guard';
 import { BillerCatalogService } from '../application/biller-catalog.service';
-import { ServiceRecord } from '../domain/ports/catalog-repository.port';
-import { serializeCatalogBiller } from './catalog.controller';
 import {
   CatalogReasonDto,
   CreateBillerDto,
   ServiceMutationDto,
   UpdateBillerDto,
 } from './catalog.dto';
-
-function serializeService(service: ServiceRecord) {
-  return {
-    id: service.id,
-    billerId: service.billerId,
-    name: service.name,
-    billType: service.billType,
-    inputRules: service.inputRules,
-    requiresInquiry: service.requiresInquiry,
-    minAmount: service.minAmount.toFixed(2),
-    maxAmount: service.maxAmount.toFixed(2),
-    isActive: service.isActive,
-  };
-}
+import { serializeCatalogBiller, serializeService } from './catalog.serializer';
 
 @ApiTags('Admin Biller Catalog')
 @ApiHeader({ name: 'x-actor-id', required: true, description: 'Development admin UUID' })
