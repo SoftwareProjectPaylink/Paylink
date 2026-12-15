@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted (2026-12-13)
+Superseded by [ADR 3 — Data ownership](003-data-ownership.md) on 2026-12-15.
+The original decision was accepted on 2026-12-13. This revision retains the
+earlier discussion and P6 measurements.
 
 ## Context
 
