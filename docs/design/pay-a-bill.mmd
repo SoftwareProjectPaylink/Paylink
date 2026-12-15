@@ -1,0 +1,178 @@
+sequenceDiagram
+    autonumber
+    actor C as Customer or Agent
+    participant API as Payment API
+    participant PP as Payment Processing
+    participant BC as Biller Catalog
+    participant FC as Fraud Checks
+    participant FE as Fees and Commissions
+    participant AW as Accounts and Wallet
+    participant BI as Biller Integration (Adapter)
+    participant B as Biller (ElectroCo, AquaCo, TopUpNet)
+    participant N as Notifications
+    participant SMS as SMS Provider
+    participant AU as Audit Log
+
+    Note over C,API: Login (FR-29) and bill inquiry (FR-8) were done earlier. The inquiry produced a BillInquiry with amount and lockedFee
+    Note over PP: Every state change below also writes a payment_transitions row (from state, to state, time)
+
+    opt Agent payment (FR-17): customer confirmation first
+        C->>API: POST /payments/confirmations (customerPhone, amount) with token
+        API->>PP: requestConfirmation(agentId, customerPhone, amount)
+        PP->>AW: findCustomerByPhone(customerPhone)
+        AW-->>PP: customerId, or not found
+        PP->>N: send one-time code to the customer (simulated, valid for 5 minutes)
+        N->>SMS: SMS with one-time code to the customer
+        PP-->>API: code sent (same answer even if the phone is not registered)
+        API-->>C: 202 the customer must give you the code
+        Note over C,SMS: The customer reads the code to the agent
+    end
+
+    C->>API: POST /payments (billInquiryId, Idempotency-Key, customerPhone and confirmationCode if an agent pays) with token
+    API->>API: verify token and role
+    API->>PP: pay(request, callerId, role)
+
+    PP->>PP: look up IdempotencyKey (callerId, Idempotency-Key) before any other check
+    alt Key already exists (hard case 1)
+        PP->>PP: compare requestHash
+        alt Same request
+            PP-->>API: result of the original payment
+            API-->>C: same status code as the original, no second charge, the confirmation code is not checked again
+        else Different request with the same key
+            PP-->>API: key reuse conflict
+            API-->>C: 409 conflict
+        end
+    else New key
+        alt Caller is an agent
+            PP->>AW: findCustomerByPhone(customerPhone)
+            AW-->>PP: customerId, or not found
+            PP->>PP: verify confirmationCode (matches customer, entered within 5 minutes, not used before, fewer than 3 wrong attempts)
+            Note right of PP: A wrong code counts as an attempt, after 3 wrong attempts the code is no longer valid. A correct code is marked used, so it cannot be used again
+            Note right of PP: agentId = callerId, the customer wallet is debited
+        else Caller is a customer
+            PP->>PP: customerId = callerId
+        end
+
+        alt Agent lookup or confirmation failed (no payment is created)
+            PP-->>API: customer not found, or code wrong, expired, already used or out of attempts
+            API-->>C: 404 customer not found or 403 invalid confirmation code
+        else Checks passed
+            PP->>PP: one transaction: insert Payment (Initiated) and IdempotencyKey (callerId, key, requestHash)
+
+            alt Same key inserted at the same moment by a parallel request, unique violation (hard case 1)
+                PP->>PP: compare requestHash
+                alt Same request
+                    PP-->>API: result of the original payment
+                    API-->>C: same status code as the original, no second charge
+                else Different request with the same key
+                    PP-->>API: key reuse conflict
+                    API-->>C: 409 conflict
+                end
+            else Key is new
+                PP->>AU: record payment created
+                PP->>BC: getService(serviceId)
+                BC-->>PP: min and max amount, active flags, integrationStyle
+                PP->>PP: validate service and biller are active, BillInquiry not expired, amount within the service min and max and within the single-payment limit of 5 to 10,000 EGP (FR-18, both ranges apply)
+
+                alt Validation fails
+                    PP->>PP: Initiated to Rejected (set rejectionReason)
+                    PP->>AU: record rejection
+                    PP-)N: PaymentRejected event
+                    PP-->>API: Rejected with clear reason
+                    API-->>C: 422 rejection reason
+                else Validation passes
+                    PP->>PP: read lockedFee from the BillInquiry, total = amount + lockedFee
+                    PP->>FC: evaluate(payment)
+                    Note right of FC: Chain of Responsibility: BlockedAccount, DailyLimit, Velocity
+
+                    alt Fraud BLOCK
+                        FC-->>PP: BLOCK with reason (blocked account, daily limit or velocity)
+                        PP->>PP: Initiated to Rejected (set rejectionReason)
+                        PP->>AU: record rejection
+                        PP-)N: PaymentRejected event
+                        PP-->>API: Rejected with clear reason
+                        API-->>C: 422 rejection reason
+                    else Fraud PASS
+                        FC-->>PP: PASS
+                        PP->>AW: placeHold(walletId, total) with row lock on wallet
+                        AW->>AW: compute availableBalance from ledger entries
+
+                        alt Insufficient available balance (hard case 4)
+                            AW-->>PP: insufficient funds
+                            PP->>PP: Initiated to Rejected (set rejectionReason)
+                            PP->>AU: record rejection
+                            PP-)N: PaymentRejected event
+                            PP-->>API: Rejected with clear reason
+                            API-->>C: 422 rejection reason
+                        else Hold placed
+                            AW->>AW: write Hold (ACTIVE) and ledger entries (AVAILABLE debit, HELD credit)
+                            AW->>AU: record hold
+                            AW-->>PP: holdId
+                            PP->>PP: Initiated to FundsHeld
+
+                            PP->>PP: FundsHeld to SentToBiller, saved before the call (payment reference is the biller reference)
+                            PP->>BI: submit(payment)
+                            BI->>BC: getIntegrationStyle(billerId)
+                            BC-->>BI: integrationStyle
+                            BI->>BI: select adapter by integrationStyle (Factory)
+                            BI->>B: Biller Request in biller format (timeout 10 s)
+
+                            alt Biller confirms
+                                B-->>BI: paid
+                                BI-->>PP: Completed result
+                                opt Payment handled by an agent (FR-17)
+                                    PP->>FE: calculateCommission(fee)
+                                    FE-->>PP: commission, 40 percent of fee
+                                end
+                                PP->>AW: captureHold(holdId, commission or none)
+                                AW->>AW: Hold = CAPTURED, HELD debit, credit the PayLink house wallet (SYSTEM user) with the fee minus the commission (the whole fee if no agent)
+                                opt Payment handled by an agent (FR-17)
+                                    AW->>AW: credit agent wallet with the commission (ledger entry, same transaction)
+                                end
+                                AW->>AU: record capture, fee income and commission credit
+                                PP->>PP: SentToBiller to Completed
+                                PP-)N: PaymentCompleted event
+                                N->>SMS: send SMS receipt to the customer
+                                alt SMS sent
+                                    SMS-->>N: delivered
+                                else SMS provider down (hard case 5)
+                                    SMS--xN: error
+                                    loop up to 3 retries (FR-23)
+                                        N->>SMS: retry SMS
+                                    end
+                                    N->>N: mark UNDELIVERED if all retries fail, the payment stays Completed
+                                end
+                                N-)C: push receipt
+                                PP-->>API: Completed
+                                API-->>C: 200 Completed
+                            else Biller refuses with error code (hard case 3)
+                                B-->>BI: error code
+                                BI-->>PP: Failed result (common error model)
+                                PP->>PP: SentToBiller to Failed (set failureReason)
+                                PP-)N: PaymentFailed event
+                                N->>SMS: send SMS with clear failure reason (same retry rules)
+                                N-)C: push message with clear failure reason
+                                Note over PP,AW: Failed to Refunded follows in the refund diagram
+                                PP-->>API: Failed
+                                API-->>C: 200 Failed with clear reason
+                            else TopUpNet replies accepted (asynchronous biller)
+                                B-->>BI: accepted
+                                BI-->>PP: Pending result
+                                Note over PP,B: Payment stays SentToBiller. The callback (FR-14) later gives success or failed. No callback in 15 min: SentToBiller to Unknown
+                                PP-->>API: Pending
+                                API-->>C: 202 being processed
+                            else No answer in 10 s (hard case 2)
+                                B--xBI: timeout
+                                BI-->>PP: Unknown result
+                                PP->>PP: SentToBiller to Unknown (funds stay held)
+                                PP-)N: PaymentPending event
+                                PP-->>API: Unknown
+                                API-->>C: 202 being processed
+                                Note over PP,B: Re-query after 1, 5 and 15 min, then wait for callback or settlement file
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end

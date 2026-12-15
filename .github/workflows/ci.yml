@@ -7,6 +7,24 @@ on:
 jobs:
   build-lint-test:
     runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://paylink_runner:local_test_only@127.0.0.1:55432/paylink_test
+      TEST_DATABASE_URL: postgresql://paylink_runner:local_test_only@127.0.0.1:55432/paylink_test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: paylink_runner
+          POSTGRES_PASSWORD: local_test_only
+          POSTGRES_DB: paylink_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U paylink_runner -d paylink_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,9 +36,26 @@ jobs:
         run: npm run lint
       - name: Build
         run: npm run build
-      - name: Test with coverage
+      - name: Provision connections for the 100-way concurrency test
+        env:
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES_SERVICE_ID" psql -U paylink_runner -d paylink_test -c "ALTER SYSTEM SET max_connections = '150'"
+          docker restart "$POSTGRES_SERVICE_ID"
+          for attempt in $(seq 1 30); do
+            if docker exec "$POSTGRES_SERVICE_ID" pg_isready -U paylink_runner -d paylink_test; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Run migrations and all tests with coverage
         run: npm run test:cov
+      - name: Print M1 coverage in the job summary
+        if: always()
+        run: node test/coverage-summary.cjs
       - name: Upload coverage report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: coverage

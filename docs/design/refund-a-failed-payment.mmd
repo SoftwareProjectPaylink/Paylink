@@ -1,0 +1,80 @@
+sequenceDiagram
+    autonumber
+    actor C as Customer
+    participant API as Payment API
+    participant B as Biller (ElectroCo, AquaCo, TopUpNet)
+    participant BI as Biller Integration (Adapter)
+    participant R as Reconciliation
+    participant PP as Payment Processing
+    participant AW as Accounts and Wallet
+    participant N as Notifications
+    participant SMS as SMS Provider
+    participant AU as Audit Log
+
+    Note over PP: Every state change below also writes a payment_transitions row (from state, to state, time)
+    Note over PP,AW: The refund is automatic. It starts only when a payment becomes Failed, never while it is Unknown
+
+    alt Biller refuses after the request was sent (hard case 3)
+        B-->>BI: error code
+        BI-->>PP: Failed result (common error model)
+        PP->>PP: SentToBiller to Failed (set failureReason)
+    else TopUpNet callback "failed" arrives while the payment is still SentToBiller (FR-14)
+        B->>BI: callback "failed" (verified, FR-33)
+        BI-->>PP: Failed result
+        PP->>PP: SentToBiller to Failed (set failureReason)
+    else Unknown payment resolved as not paid
+        alt TopUpNet callback says failed
+            B->>BI: callback "failed" (verified, FR-33)
+            BI-->>PP: Failed result
+        else Re-query after 1, 5 or 15 min says refused
+            BI->>B: status check by payment reference
+            B-->>BI: refused
+            BI-->>PP: Failed result
+        else Settlement file has no record of the payment
+            R->>PP: payment not found in settlement file, confirmed not paid
+        end
+        PP->>PP: Unknown to Failed (set failureReason)
+    end
+
+    PP->>AU: record Failed (who: SYSTEM, why: failureReason)
+    PP-)N: PaymentFailed event
+    N->>SMS: SMS to the customer with the clear failure reason (retry rules as in the pay diagram)
+    N-)C: push message with the clear failure reason
+
+    Note over PP,AW: Failed to Refunded: one database transaction
+    PP->>AW: releaseHold(holdId, paymentId) with row lock on wallet
+    AW->>AW: load Hold of the payment
+
+    alt Hold is not ACTIVE (duplicate trigger, already released)
+        AW-->>PP: already released, nothing written
+        PP->>AU: log the duplicate trigger
+        Note over PP: The payment stays Refunded, the customer is not credited twice
+    else Hold is ACTIVE
+        AW->>AW: write ledger entries (HELD debit, AVAILABLE credit) for amount plus fee
+        AW->>AW: Hold = RELEASED and set released_at
+        AW->>AU: record hold release (who: SYSTEM, why: failed payment)
+        AW-->>PP: released
+        PP->>PP: Failed to Refunded
+        PP->>AU: record refund
+        Note over PP,AW: The fee income and the agent commission were never credited, so nothing needs to be reversed
+
+        PP-)N: PaymentRefunded event
+        N->>SMS: SMS to the customer: money returned to the wallet
+        alt SMS sent
+            SMS-->>N: delivered
+        else SMS provider down (FR-23)
+            SMS--xN: error
+            loop up to 3 retries
+                N->>SMS: retry SMS
+            end
+            N->>N: mark UNDELIVERED if all retries fail, the payment stays Refunded
+        end
+        N-)C: push message: refund received
+    end
+
+    opt Customer checks the payment (FR-31)
+        C->>API: GET /payments/{reference}
+        API->>PP: getPayment(reference, callerId)
+        PP-->>API: state Refunded, amount, fee, total, history
+        API-->>C: 200 Refunded
+    end

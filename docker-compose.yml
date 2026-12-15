@@ -5,6 +5,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-paylink}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-paylink_dev}
       POSTGRES_DB: ${POSTGRES_DB:-paylink}
+    ports:
+      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -16,8 +18,28 @@ services:
   app:
     build: .
     environment:
+      NODE_ENV: ${NODE_ENV:-development}
       PORT: 3000
+      PAYLINK_USE_FAKE_INTEGRATIONS: ${PAYLINK_USE_FAKE_INTEGRATIONS:-false}
       DATABASE_URL: postgresql://${POSTGRES_USER:-paylink}:${POSTGRES_PASSWORD:-paylink_dev}@db:5432/${POSTGRES_DB:-paylink}
+      PAYLINK_FAKE_WALLET_MAP: ${PAYLINK_FAKE_WALLET_MAP:-}
+      PAYLINK_SINGLE_PAYMENT_MIN: ${PAYLINK_SINGLE_PAYMENT_MIN:-5.00}
+      PAYLINK_SINGLE_PAYMENT_MAX: ${PAYLINK_SINGLE_PAYMENT_MAX:-10000.00}
+      PAYLINK_VELOCITY_MAX_PAYMENTS: ${PAYLINK_VELOCITY_MAX_PAYMENTS:-5}
+      PAYLINK_VELOCITY_WINDOW_SECONDS: ${PAYLINK_VELOCITY_WINDOW_SECONDS:-60}
+      PAYLINK_VELOCITY_BLOCK_MINUTES: ${PAYLINK_VELOCITY_BLOCK_MINUTES:-10}
+      PAYLINK_FAKE_BILL_AMOUNT: ${PAYLINK_FAKE_BILL_AMOUNT:-100.00}
+      PAYLINK_FAKE_BILLER_OUTCOME: ${PAYLINK_FAKE_BILLER_OUTCOME:-COMPLETED}
+      PAYLINK_FAKE_BILLER_REFUSAL_REASON: ${PAYLINK_FAKE_BILLER_REFUSAL_REASON:-Fake biller refusal}
+      PAYLINK_BILLER_TIMEOUT_SECONDS: ${PAYLINK_BILLER_TIMEOUT_SECONDS:-10}
+      PAYLINK_FAKE_BILLER_DELAY_MS: ${PAYLINK_FAKE_BILLER_DELAY_MS:-0}
+      PAYLINK_AGENT_CONFIRMATION_CODE_DIGITS: ${PAYLINK_AGENT_CONFIRMATION_CODE_DIGITS:-6}
+      PAYLINK_AGENT_CONFIRMATION_EXPIRY_SECONDS: ${PAYLINK_AGENT_CONFIRMATION_EXPIRY_SECONDS:-300}
+      PAYLINK_AGENT_CONFIRMATION_MAX_ATTEMPTS: ${PAYLINK_AGENT_CONFIRMATION_MAX_ATTEMPTS:-3}
+      PAYLINK_UNKNOWN_PAYMENT_RETRY_MINUTES: ${PAYLINK_UNKNOWN_PAYMENT_RETRY_MINUTES:-1,5,15}
+      PAYLINK_UNKNOWN_PAYMENT_RETRY_POLL_SECONDS: ${PAYLINK_UNKNOWN_PAYMENT_RETRY_POLL_SECONDS:-5}
+      PAYLINK_UNKNOWN_PAYMENT_RETRY_LEASE_SECONDS: ${PAYLINK_UNKNOWN_PAYMENT_RETRY_LEASE_SECONDS:-30}
+      PAYLINK_UNKNOWN_PAYMENT_RETRY_BATCH_SIZE: ${PAYLINK_UNKNOWN_PAYMENT_RETRY_BATCH_SIZE:-10}
     ports:
       - "3000:3000"
     depends_on:
@@ -25,6 +47,42 @@ services:
         condition: service_healthy
 
   # Phase 2: add mock-electroco, mock-aquaco, mock-topupnet services here.
+  mock-electroco:
+    build: ./mocks/electroco
+    environment:
+      PORT: 4001
+    ports:
+      - "4001:4001"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4001/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  
+  mock-aquaco:
+    build: ./mocks/aquaco
+    environment:
+      PORT: 4002
+    ports:
+      - "4002:4002"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4002/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
+  mock-topupnet:
+    build: ./mocks/topupnet
+    environment:
+      CALLBACK_SECRET: dev-secret
+      PORT: 4003
+    ports:
+      - "4003:4003"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4003/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      
 volumes:
   pgdata:

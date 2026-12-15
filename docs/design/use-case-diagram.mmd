@@ -1,0 +1,122 @@
+usecase-beta
+direction LR
+
+actor Customer("Customer")
+actor Agent("Agent")
+actor Admin("Admin")
+actor Support("Support")
+actor Biller("Biller (ElectroCo, AquaCo, TopUpNet, NetCo)")
+actor SMS("SMS Provider")
+actor Scheduler("Scheduler / Time")
+
+systemBoundary PayLink
+  Register("Register account")
+  Login("Log in")
+  ViewWallet("View wallet balance and history")
+  TopUp("Top up wallet")
+  ViewBillers("View billers and required fields")
+  Inquiry("Run bill inquiry")
+  PayBill("Pay a bill")
+  ViewPayment("View payment status and receipt")
+
+  PayOnBehalf("Pay on behalf of customer")
+  EarnCommission("Earn commission")
+  ConfigurePromotion("Set promotion period and biller")
+  
+  ManageBillers("Manage billers and services")
+  EditFees("Edit fees and limits")
+  UpgradeCustomer("Upgrade customer to verified")
+  ViewTotals("View daily totals")
+  CreateStaff("Create staff accounts")
+
+  SearchPayment("Search payment by reference")
+  BlockAccount("Block or unblock account")
+  ReviewReport("Review reconciliation report")
+  ViewAuditLog("View and search audit log")
+
+  FraudChecks("Run fraud checks")
+  CalcFee("Calculate fee")
+  HoldFunds("Hold funds")
+  SendNotification("Send notification")
+  AuditLog("Write audit log entry")
+  WriteLedger("Write ledger entry")
+  HandleUnknown("Handle unknown payment: retry and reconcile")
+  RefundFailed("Refund failed payment")
+  ProcessCallback("Process biller callback")
+  ProcessSettlement("Process settlement file")
+  GenerateReport("Generate reconciliation report")
+end
+
+%% ASSOCIATION (solid arrow): actor takes part in a use case
+Customer --> Register
+Customer --> ViewWallet
+Customer --> TopUp
+Customer --> ViewBillers
+Customer --> Inquiry
+Customer --> PayBill
+Customer --> Login
+Customer --> ViewPayment
+
+Agent --> PayOnBehalf
+Agent --> EarnCommission
+Agent --> TopUp
+Agent --> Login
+
+Admin --> ManageBillers
+Admin --> EditFees
+Admin --> UpgradeCustomer
+Admin --> ViewTotals
+Admin --> Login
+Admin --> ConfigurePromotion
+Admin --> CreateStaff
+Admin --> ViewAuditLog
+
+Support --> SearchPayment
+Support --> BlockAccount
+Support --> ReviewReport
+Support --> Login
+
+
+%% ASSOCIATION with external systems
+Inquiry --> Biller
+PayBill --> Biller
+ProcessCallback --> Biller
+ProcessSettlement --> Biller
+SendNotification --> SMS
+Scheduler --> HandleUnknown
+Scheduler --> ProcessSettlement
+
+%% INCLUDE (dashed, <<include>>): the source always performs the target
+PayBill ..> : include Inquiry
+PayBill ..> : include FraudChecks
+PayBill ..> : include CalcFee
+PayBill ..> : include HoldFunds
+PayBill ..> : include SendNotification
+ProcessSettlement ..> : include GenerateReport
+ReviewReport ..> : include GenerateReport
+
+%% INCLUDE: every money movement and every Admin or Support action is audited
+PayBill ..> : include AuditLog
+TopUp ..> : include AuditLog
+RefundFailed ..> : include AuditLog
+ManageBillers ..> : include AuditLog
+EditFees ..> : include AuditLog
+UpgradeCustomer ..> : include AuditLog
+BlockAccount ..> : include AuditLog
+ConfigurePromotion ..> : include AuditLog
+CreateStaff ..> : include AuditLog
+TopUp ..> : include WriteLedger
+HoldFunds ..> : include WriteLedger
+PayBill ..> : include WriteLedger
+RefundFailed ..> : include WriteLedger
+EarnCommission ..> : include WriteLedger
+
+%% EXTEND (dashed, <<extend>>): the source only happens in some situations
+HandleUnknown ..> : extend PayBill
+RefundFailed ..> : extend PayBill
+ProcessCallback ..> : extend HandleUnknown
+ProcessSettlement ..> : extend HandleUnknown
+ConfigurePromotion ..> : extend CalcFee
+
+%% GENERALIZATION (hollow triangle): the source is a specialised version of the target
+PayOnBehalf --|> PayBill

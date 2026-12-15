@@ -1,0 +1,17 @@
+services:
+  app:
+    environment:
+      NODE_ENV: ${LOAD_NODE_ENV:-production}
+      DB_POOL_MAX: ${DB_POOL_MAX:-10}
+  k6:
+    image: grafana/k6:1.8.2
+    user: ${K6_USER:-0:0}
+    profiles: ["load"]
+    environment:
+      BASE_URL: http://app:3000
+      PAYMENT_CONTRACT_JSON: ${PAYMENT_CONTRACT_JSON:-}
+      LOAD_RUN_ID: ${LOAD_RUN_ID:-}
+    volumes:
+      - ./load:/scripts:ro
+      - ./load/results:/results
+    command: ["run", "/scripts/payments.k6.js"]
