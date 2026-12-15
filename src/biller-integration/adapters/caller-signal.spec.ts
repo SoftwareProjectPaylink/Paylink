@@ -13,7 +13,7 @@ const config: BillerConfig = {
     aquacoUrl: 'http://aquaco.test',
     topupnetUrl: 'http://topupnet.test',
     callbackSecret: 'test-secret',
-    timeoutMs: 60_000, // long, so only the caller's abort can stop the call in these tests
+    timeoutSeconds: 10,
 };
 
 const adapters: Array<[string, BillerGatewayPort, string]> = [

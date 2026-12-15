@@ -4,7 +4,9 @@ export interface BillerConfig {
     aquacoUrl: string;        // where the AquaCo mock listens
     topupnetUrl: string;      // where the TopUpNet mock listens
     callbackSecret: string;   // secret shared with TopUpNet to check callback signatures
-    timeoutMs: number;        // how long to wait for a biller before giving up (milliseconds)
+    // Whole seconds TimeoutBillerGateway waits for a biller. Only the gateway factory uses it:
+    // adapters never time out by themselves, they just stop when request.signal aborts.
+    timeoutSeconds: number;
 }
 
 // Reads the settings from the environment (process.env) every time it is called,
@@ -16,8 +18,8 @@ export function loadBillerConfig(): BillerConfig {
         aquacoUrl: process.env.AQUACO_URL || 'http://localhost:4002',
         topupnetUrl: process.env.TOPUPNET_URL || 'http://localhost:4003',
         callbackSecret: process.env.CALLBACK_SECRET || 'dev-secret',
-        // Environment values are always text, so Number() converts it.
-        // A missing or invalid value gives NaN, and NaN || 10000 gives the default 10 seconds.
-        timeoutMs: Number(process.env.BILLER_TIMEOUT_MS) || 10000,
+        // Same variable M2 already uses (docker-compose and .env.example). Values are text,
+        // so Number() converts it; missing or invalid gives NaN, and NaN || 10 gives 10 seconds.
+        timeoutSeconds: Number(process.env.PAYLINK_BILLER_TIMEOUT_SECONDS) || 10,
     };
 }

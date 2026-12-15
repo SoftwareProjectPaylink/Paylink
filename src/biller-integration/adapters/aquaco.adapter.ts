@@ -11,7 +11,6 @@ import {
 import { BillerConfig } from '../biller.config';
 import { BILLER_REASON_CODES, mapAquacoError } from '../error-mapping';
 import { escapeXml, getTag } from '../xml.util';
-import { requestSignal } from '../request-signal.util';
 
 // Adapter for the AquaCo biller (XML over HTTP, SOAP style).
 // Differences from ElectroCo:
@@ -118,7 +117,7 @@ export class AquacoAdapter implements BillerGatewayPort {
             method: 'POST',
             headers: { 'Content-Type': 'text/xml' },
             body,
-            signal: requestSignal(this.config.timeoutMs, callerSignal), // our timeout or the caller's cancel
+            signal: callerSignal, // TimeoutBillerGateway aborts this when its timeout fires
         });
         if (response.status !== 200) {
             throw new Error(`AquaCo answered HTTP ${response.status}`);

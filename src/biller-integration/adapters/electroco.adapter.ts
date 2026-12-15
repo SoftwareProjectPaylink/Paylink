@@ -10,7 +10,6 @@ import {
 } from '../models/biller.models';
 import { BillerConfig } from '../biller.config';
 import { BILLER_REASON_CODES, mapElectrocoError } from '../error-mapping';
-import { requestSignal } from '../request-signal.util';
 
 // Adapter for the ElectroCo biller (REST + JSON).
 // It turns the port's three calls into HTTP requests to ElectroCo and turns
@@ -26,7 +25,7 @@ export class ElectrocoAdapter implements BillerGatewayPort {
         try {
             const response = await fetch(
                 `${this.config.electrocoUrl}/bills/${encodeURIComponent(request.customerReference)}`,
-                { signal: requestSignal(this.config.timeoutMs, request.signal) }, // stop on our timeout or the caller's cancel
+                { signal: request.signal }, // TimeoutBillerGateway aborts this when its timeout fires
             );
 
             if (response.status === 200) {
@@ -60,7 +59,7 @@ export class ElectrocoAdapter implements BillerGatewayPort {
                     amount: Number(request.amount), // v1 wants a number; the only place we convert
                     reference: request.paymentReference,
                 }),
-                signal: requestSignal(this.config.timeoutMs, request.signal),
+                signal: request.signal,
             });
 
             if (response.status === 200) {
@@ -92,7 +91,7 @@ export class ElectrocoAdapter implements BillerGatewayPort {
         try {
             const response = await fetch(
                 `${this.config.electrocoUrl}/payments/${encodeURIComponent(request.paymentReference)}`,
-                { signal: requestSignal(this.config.timeoutMs, request.signal) },
+                { signal: request.signal },
             );
 
             if (response.status === 200) {

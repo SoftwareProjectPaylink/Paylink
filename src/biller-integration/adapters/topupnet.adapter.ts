@@ -10,7 +10,6 @@ import {
 } from '../models/biller.models';
 import { BillerConfig } from '../biller.config';
 import { BILLER_REASON_CODES, mapTopupnetError } from '../error-mapping';
-import { requestSignal } from '../request-signal.util';
 
 // Adapter for TopUpNet (REST + JSON, asynchronous).
 // Key difference: submitPayment never gets the final result. TopUpNet answers
@@ -29,7 +28,7 @@ export class TopupnetAdapter implements BillerGatewayPort {
         try {
             const response = await fetch(
                 `${this.config.topupnetUrl}/subscribers/${encodeURIComponent(request.customerReference)}`,
-                { signal: requestSignal(this.config.timeoutMs, request.signal) },
+                { signal: request.signal },
             );
             if (response.status === 200) {
                 return { status: BillerInquiryStatus.FOUND };
@@ -58,7 +57,7 @@ export class TopupnetAdapter implements BillerGatewayPort {
                     reference: request.paymentReference,
                     callbackUrl: this.callbackUrl,
                 }),
-                signal: requestSignal(this.config.timeoutMs, request.signal),
+                signal: request.signal,
             });
 
             if (response.status === 202) {
@@ -90,7 +89,7 @@ export class TopupnetAdapter implements BillerGatewayPort {
         try {
             const response = await fetch(
                 `${this.config.topupnetUrl}/topups/${encodeURIComponent(request.paymentReference)}`,
-                { signal: requestSignal(this.config.timeoutMs, request.signal) },
+                { signal: request.signal },
             );
             if (response.status === 200) {
                 const body = (await response.json()) as { status?: string };

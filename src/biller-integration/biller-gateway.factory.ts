@@ -1,4 +1,5 @@
 import { AquacoAdapter } from './adapters/aquaco.adapter';
+import { TimeoutBillerGateway } from './adapters/timeout-biller-gateway';
 import { ElectrocoAdapter } from './adapters/electroco.adapter';
 import { TopupnetAdapter } from './adapters/topupnet.adapter';
 import { BillerConfig } from './biller.config';
@@ -65,11 +66,13 @@ export class BillerGatewayRouter implements BillerGatewayPort {
     }
 }
 
-// Builds the real gateway with the three adapters.
+// Builds the real gateway: the router with the three adapters, wrapped in TimeoutBillerGateway.
+// The wrapper is the ONLY place that times out (reason code TIMEOUT, outcome UNKNOWN for payments).
 export function createBillerGateway(config: BillerConfig): BillerGatewayPort {
-    return new BillerGatewayRouter({
+    const router = new BillerGatewayRouter({
         [BILLER_CODES.ELECTROCO]: new ElectrocoAdapter(config),
         [BILLER_CODES.AQUACO]: new AquacoAdapter(config),
         [BILLER_CODES.TOPUPNET]: new TopupnetAdapter(config),
     });
+    return new TimeoutBillerGateway(router, config.timeoutSeconds);
 }

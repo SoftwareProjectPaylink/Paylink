@@ -7,7 +7,7 @@ function clearBillerEnv(): void {
     delete process.env.AQUACO_URL;
     delete process.env.TOPUPNET_URL;
     delete process.env.CALLBACK_SECRET;
-    delete process.env.BILLER_TIMEOUT_MS;
+    delete process.env.PAYLINK_BILLER_TIMEOUT_SECONDS;
 }
 
 describe('loadBillerConfig()', () => {
@@ -17,7 +17,7 @@ describe('loadBillerConfig()', () => {
 
     it('uses the defaults when nothing is set', () => {
         const config = loadBillerConfig();
-        expect(config.timeoutMs).toBe(10000);
+        expect(config.timeoutSeconds).toBe(10);
         expect(config.electrocoUrl).toBe('http://localhost:4001');
         expect(config.aquacoUrl).toBe('http://localhost:4002');
         expect(config.topupnetUrl).toBe('http://localhost:4003');
@@ -25,8 +25,8 @@ describe('loadBillerConfig()', () => {
     });
 
     it('reads a value from the environment', () => {
-        process.env.BILLER_TIMEOUT_MS = '500';
+        process.env.PAYLINK_BILLER_TIMEOUT_SECONDS = '5';
         const config = loadBillerConfig();
-        expect(config.timeoutMs).toBe(500);   // converted from text to a number
+        expect(config.timeoutSeconds).toBe(5);   // converted from text to a number
     });
 });

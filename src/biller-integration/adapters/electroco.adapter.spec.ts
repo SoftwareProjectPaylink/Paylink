@@ -14,7 +14,7 @@ const config: BillerConfig = {
     aquacoUrl: 'http://aquaco.test',
     topupnetUrl: 'http://topupnet.test',
     callbackSecret: 'test-secret',
-    timeoutMs: 1000,
+    timeoutSeconds: 10,
 };
 
 // Builds a fake answer from the server: a JSON body plus a status code (200, 404, ...).

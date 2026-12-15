@@ -12,7 +12,7 @@ const config: BillerConfig = {
     aquacoUrl: 'http://aquaco.test',
     topupnetUrl: 'http://topupnet.test',
     callbackSecret: 'test-secret',
-    timeoutMs: 1000,
+    timeoutSeconds: 10,
 };
 
 // Builds a fake AquaCo answer: HTTP 200 with the XML wrapped in <AquaResponse>.
