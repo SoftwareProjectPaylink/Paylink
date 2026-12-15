@@ -8,7 +8,7 @@ module.exports = {
   globalSetup: '<rootDir>/test/int-global-setup.ts',
   collectCoverage: true,
   collectCoverageFrom: [
-    'src/modules/{accounts-wallet,fees-commissions}/{domain,application}/**/*.ts',
+    'src/modules/{accounts-wallet,fees-commissions,payment-processing,fraud-checks}/{domain,application}/**/*.ts',
     '!**/*.spec.ts',
     '!**/*.int-spec.ts',
     '!**/*.d.ts',
@@ -20,5 +20,9 @@ module.exports = {
     './src/modules/accounts-wallet/application/': { lines: 70 },
     './src/modules/fees-commissions/domain/': { lines: 70 },
     './src/modules/fees-commissions/application/': { lines: 70 },
+    './src/modules/payment-processing/domain/': { lines: 70 },
+    './src/modules/payment-processing/application/': { lines: 70 },
+    './src/modules/fraud-checks/domain/': { lines: 70 },
+    './src/modules/fraud-checks/application/': { lines: 70 },
   },
 };

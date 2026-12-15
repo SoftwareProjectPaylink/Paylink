@@ -2,13 +2,14 @@ import { BadRequestException, Inject, Injectable, NotFoundException } from '@nes
 import { Queryable } from '../../../common/db/queryable';
 import { TransactionService } from '../../../common/db/transaction.service';
 import { State } from '../domain/account';
-import { WalletOperationsPort } from '../domain/ports';
+import { FailedPaymentDecision, RefundDecision, WalletOperationsPort } from '../domain/ports';
 import { WalletReads } from './wallet-reads';
 import { WalletWriter } from './wallet-writer';
+import Decimal from 'decimal.js';
 
 // The wallet writer must use this transaction for its ledger and audit inserts.
 export const WALLET_WRITER = Symbol('WALLET_WRITER');
-type Writer = Omit<WalletOperationsPort, 'getBalance'> & Pick<WalletWriter, 'topUp'>;
+type Writer = Pick<WalletWriter, 'topUp' | 'hold' | 'release' | 'capture' | 'credit' | 'refund'>;
 type WriterFactory = (db: Queryable, blocked: boolean) => Writer;
 
 @Injectable()
@@ -29,8 +30,12 @@ export class GuardedWallet implements WalletOperationsPort {
       FROM holds WHERE wallet_id=$1 ORDER BY created_at DESC,id`, [id])).rows);
   }
 
-  private locked<T>(target: { wallet: string } | { ref: string }, execute: (db: Queryable, blocked: boolean) => Promise<T>) {
-    return this.tx.withTransaction(async db => {
+  private locked<T>(
+    target: { wallet: string } | { ref: string },
+    execute: (db: Queryable, blocked: boolean) => Promise<T>,
+    transaction?: Queryable,
+  ) {
+    const executeLocked = async (db: Queryable) => {
       const byWallet = 'wallet' in target;
       const { rows } = await db.query(`
         SELECT w.id, a.status FROM wallets w JOIN accounts a ON a.id=w.account_id
@@ -39,31 +44,54 @@ export class GuardedWallet implements WalletOperationsPort {
       if (!rows.length) throw new NotFoundException('Wallet not found');
       const wallet = rows[0] as Pick<State, 'status'> & { id: string };
       return execute(db, wallet.status === 'blocked');
-    });
+    };
+    return transaction ? executeLocked(transaction) : this.tx.withTransaction(executeLocked);
   }
 
-  private run<T>(target: { wallet: string } | { ref: string }, ref: string, execute: (writer: Writer) => Promise<T>) {
+  private run<T>(
+    target: { wallet: string } | { ref: string },
+    ref: string,
+    execute: (writer: Writer) => Promise<T>,
+    transaction?: Queryable,
+  ) {
     if (!ref.trim()) throw new BadRequestException('Payment reference required');
-    return this.locked(target, (db, blocked) => execute(this.writer(db, blocked)));
+    return this.locked(target, (db, blocked) => execute(this.writer(db, blocked)), transaction);
   }
 
   topUp(...args: Parameters<Writer['topUp']>) {
     return this.run({ wallet: args[0] }, args[2], writer => writer.topUp(...args));
   }
 
-  hold(...args: Parameters<Writer['hold']>) {
-    return this.run({ wallet: args[0] }, args[2], writer => writer.hold(...args));
+  hold(walletId: string, amount: Decimal, paymentRef: string, transaction?: Queryable) {
+    return this.run({ wallet: walletId }, paymentRef,
+      writer => writer.hold(walletId, amount, paymentRef), transaction);
   }
-  credit(...args: Parameters<Writer['credit']>) {
-    return this.run({ wallet: args[0] }, args[3], writer => writer.credit(...args));
+  credit(walletId: string, amount: Decimal, reason: string, ref: string, transaction?: Queryable) {
+    return this.run({ wallet: walletId }, ref,
+      writer => writer.credit(walletId, amount, reason, ref), transaction);
   }
-  capture(...args: Parameters<Writer['capture']>) {
-    return this.run({ wallet: args[0] }, args[1], writer => writer.capture(...args));
+  capture(
+    walletId: string,
+    paymentRef: string,
+    feeAmount: Decimal,
+    agentWalletId?: string,
+    commissionAmount?: Decimal,
+    transaction?: Queryable,
+  ) {
+    return this.run({ wallet: walletId }, paymentRef,
+      writer => writer.capture(walletId, paymentRef, feeAmount, agentWalletId, commissionAmount), transaction);
   }
-  release(...args: Parameters<Writer['release']>) {
-    return this.run({ wallet: args[0] }, args[1], writer => writer.release(...args));
+  release(
+    walletId: string,
+    paymentRef: string,
+    decision?: FailedPaymentDecision,
+    transaction?: Queryable,
+  ) {
+    return this.run({ wallet: walletId }, paymentRef,
+      writer => writer.release(walletId, paymentRef, decision), transaction);
   }
-  refund(...args: Parameters<Writer['refund']>) {
-    return this.run({ ref: args[0] }, args[0], writer => writer.refund(...args));
+  refund(paymentRef: string, decision?: RefundDecision, transaction?: Queryable) {
+    return this.run({ ref: paymentRef }, paymentRef,
+      writer => writer.refund(paymentRef, decision), transaction);
   }
 }
