@@ -13,6 +13,7 @@ import {
 import { FakeWalletOperationsAdapter } from '../../infrastructure/adapters/fake-wallet-operations.adapter';
 
 describe('WalletOperationsPort & FakeWalletOperationsAdapter', () => {
+  const failed = { paymentState: 'Failed' as const, reason: 'Biller rejected' };
   let adapter: FakeWalletOperationsAdapter;
 
   beforeEach(() => {
@@ -22,6 +23,20 @@ describe('WalletOperationsPort & FakeWalletOperationsAdapter', () => {
 
   it('should verify token defined', () => {
     expect(WALLET_OPERATIONS_PORT).toBeDefined();
+  });
+
+  it('keeps Unknown funds held and returns a failed hold once after blocking', async () => {
+    const held = await adapter.hold('wallet-1', new Decimal('20'), 'failed');
+    await expect(adapter.refund('failed')).rejects.toThrow();
+    await expect(adapter.refund('failed', { paymentState: 'Unknown', reason: 'timeout' } as never)).rejects.toThrow();
+    adapter.setWalletBlocked('wallet-1', true);
+    expect(await adapter.hold('wallet-1', new Decimal('20'), 'failed')).toEqual(held);
+    const refund = await adapter.refund('failed', failed);
+    expect(await adapter.refund('failed', failed)).toEqual(refund);
+    expect(await adapter.getBalance('wallet-1')).toEqual({
+      availableBalance: new Decimal('1000'), heldBalance: new Decimal('0'),
+    });
+    await expect(adapter.capture('wallet-1', 'failed', new Decimal('0'))).rejects.toThrow();
   });
 
   it('should return initial balance', async () => {
@@ -72,7 +87,7 @@ describe('WalletOperationsPort & FakeWalletOperationsAdapter', () => {
 
   it('should release held funds', async () => {
     await adapter.hold('wallet-1', new Decimal('200.00'), 'pay-105');
-    const releaseRes: ReleaseResult = await adapter.release('wallet-1', 'pay-105');
+    const releaseRes: ReleaseResult = await adapter.release('wallet-1', 'pay-105', failed);
     expect(releaseRes.success).toBe(true);
 
     const balance = await adapter.getBalance('wallet-1');
@@ -82,8 +97,8 @@ describe('WalletOperationsPort & FakeWalletOperationsAdapter', () => {
 
   it('should be idempotent on release call', async () => {
     await adapter.hold('wallet-1', new Decimal('200.00'), 'pay-106');
-    const res1 = await adapter.release('wallet-1', 'pay-106');
-    const res2 = await adapter.release('wallet-1', 'pay-106');
+    const res1 = await adapter.release('wallet-1', 'pay-106', failed);
+    const res2 = await adapter.release('wallet-1', 'pay-106', failed);
     expect(res1).toEqual(res2);
   });
 
@@ -125,7 +140,8 @@ describe('WalletOperationsPort & FakeWalletOperationsAdapter', () => {
     await adapter.hold('wallet-1', new Decimal('200.00'), 'pay-108');
     await adapter.capture('wallet-1', 'pay-108', new Decimal('0.00'));
 
-    const refundRes: RefundResult = await adapter.refund('pay-108');
+    const refundRes: RefundResult = await adapter.refund('pay-108',
+      { paymentState: 'Completed', approvedBy: 'support', reason: 'Approved refund' });
     expect(refundRes.success).toBe(true);
 
     const balance = await adapter.getBalance('wallet-1');

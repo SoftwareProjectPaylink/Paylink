@@ -1,6 +1,8 @@
 node_modules/
 dist/
 coverage/
+load/results/
+load/payment-contract.json
 .env
 test.env
 *.tsbuildinfo

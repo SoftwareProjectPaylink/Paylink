@@ -1,4 +1,6 @@
 import { Pool } from 'pg';
+import { runner } from 'node-pg-migrate';
+import path from 'node:path';
 import { resetTestSchema, testDatabaseUrl } from '../src/common/db/test-database';
 
 export default async function setup() {
@@ -19,6 +21,13 @@ export default async function setup() {
     } finally {
       client.release();
     }
+    await runner({
+      databaseUrl: connectionString,
+      dir: path.resolve(__dirname, '../migrations'),
+      migrationsTable: 'pgmigrations',
+      direction: 'up',
+      log: () => undefined,
+    });
   } finally {
     await pool.end();
   }

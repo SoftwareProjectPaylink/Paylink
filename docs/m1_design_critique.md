@@ -228,6 +228,36 @@ These are stable business concepts unlikely to change frequently. The CHECK cons
 
 ## Potential Race Conditions
 
+### P6 measured concurrency evidence (2026-12-15)
+
+The real PostgreSQL test uses N separate connections synchronized before
+the production hold call. With 10.01 EGP per hold and (N, K) fixtures of
+(2, 1), (20, 7) and (100, 37), the wallet lock accepted exactly K calls
+and rejected N-K with InsufficientFundsError. Available balance ended at
+0.00 in each case, and every committed AVAILABLE ledger prefix stayed
+non-negative. Raw ledger sums, hold pairs, audit counts and duplicate-key
+checks passed. Simultaneous requests sharing a reference returned one
+original result with two ledger legs and one hold audit.
+
+The test-only naive read-then-write baseline forces all balance checks
+to finish before writes. It accepted every request and ended at -10.01,
+-130.13 and -630.63 EGP respectively. The negative-control assertions make
+that race reproducible while the production assertions enforce correctness.
+
+One local run measured locked batch times of 13, 80 and 384 ms.
+The separate 100 payments/s for one minute target remains unmeasured
+by these short synthetic batches. Increasing the connection pool
+cannot remove serialization on one wallet. It can increase the number
+of sessions waiting for its lock. Compare hot-wallet queue time,
+pool wait time and ledger-scan latency in the later load test.
+
+The decision and ten-line comparison of READ COMMITTED with row locks,
+SERIALIZABLE with retry and atomic conditional updates are recorded in
+[ADR 3](adr/0003-data-ownership.md#hard-case-4-evidence-p6-2026-12-15).
+An atomic balance update would introduce stored money state and require
+a design change. All writers must retain the wallet lock protocol.
+M2 must map InsufficientFundsError to Rejected through its payment lifecycle.
+
 ### Concurrent Payments (Hard Case #4)
 
 The design relies on `SELECT ... FOR UPDATE` on the wallets table as the lock anchor:

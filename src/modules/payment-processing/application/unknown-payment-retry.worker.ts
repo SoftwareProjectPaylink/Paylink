@@ -1,0 +1,102 @@
+import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BillerPaymentOutcome } from '../../../biller-integration/models/biller.models';
+import { BILLER_GATEWAY, BillerGatewayPort } from '../../../biller-integration/ports/biller-gateway.port';
+import {
+  UNKNOWN_PAYMENT_RETRY_POLICY,
+  UNKNOWN_PAYMENT_RETRY_QUEUE,
+  UnknownPaymentRetryClaim,
+  UnknownPaymentRetryPolicy,
+  UnknownPaymentRetryQueuePort,
+} from '../domain/ports/unknown-payment-retry.port';
+import { PaymentProcessing } from './payment-processing';
+
+@Injectable()
+export class UnknownPaymentRetryWorker implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(UnknownPaymentRetryWorker.name);
+  private timer?: NodeJS.Timeout;
+  private running = false;
+
+  constructor(
+    @Inject(UNKNOWN_PAYMENT_RETRY_QUEUE)
+    private readonly queue: UnknownPaymentRetryQueuePort,
+    @Inject(PaymentProcessing)
+    private readonly processing: Pick<PaymentProcessing, 'applyOutcome'>,
+    @Inject(BILLER_GATEWAY)
+    private readonly billers: Pick<BillerGatewayPort, 'checkStatus'>,
+    @Inject(UNKNOWN_PAYMENT_RETRY_POLICY)
+    private readonly policy: UnknownPaymentRetryPolicy,
+  ) {}
+
+  onModuleInit() {
+    this.timer = setInterval(() => { void this.tick(); }, this.policy.pollIntervalMs);
+    this.timer.unref();
+    void this.tick();
+  }
+
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  async runOnce(at = new Date()) {
+    const leaseUntil = new Date(at.getTime() + this.policy.leaseSeconds * 1000);
+    const claims = await this.queue.claimDue(at, leaseUntil, this.policy.batchSize);
+    for (const claim of claims) {
+      let result;
+      try {
+        result = await this.billers.checkStatus({
+          billerCode: claim.payment.billerCode,
+          paymentReference: claim.payment.reference,
+        });
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        const stack = error instanceof Error ? error.stack : undefined;
+        this.logger.error(
+          `Status check failed for ${claim.payment.reference}; keeping payment Unknown: ${detail}`,
+          stack,
+        );
+        await this.recordUnresolved(claim);
+        continue;
+      }
+
+      if (result.outcome === BillerPaymentOutcome.COMPLETED ||
+          result.outcome === BillerPaymentOutcome.FAILED) {
+        await this.processing.applyOutcome(claim.payment.reference, result);
+      } else {
+        await this.recordUnresolved(claim);
+      }
+    }
+  }
+
+  private async recordUnresolved(
+    claim: UnknownPaymentRetryClaim,
+  ) {
+    const nextAttemptIndex = claim.retryCount + 1;
+    const nextDelayMinutes = this.policy.retryAfterMinutes[nextAttemptIndex];
+    const nextRetryAt = nextDelayMinutes === undefined
+      ? null
+      : new Date(claim.unknownSince.getTime() + nextDelayMinutes * 60_000);
+    const recorded = await this.queue.recordUnresolved(
+      claim.payment.reference,
+      claim.retryCount,
+      claim.leaseUntil,
+      nextRetryAt,
+    );
+    if (!recorded) {
+      this.logger.warn(`Unknown payment retry claim expired or changed for ${claim.payment.reference}`);
+    }
+  }
+
+  private async tick() {
+    if (this.running) return;
+    this.running = true;
+    try {
+      await this.runOnce();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      const stack = error instanceof Error ? error.stack : undefined;
+      this.logger.error(`Unknown payment retry batch failed: ${detail}`, stack);
+    } finally {
+      this.running = false;
+    }
+  }
+}

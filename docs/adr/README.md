@@ -6,9 +6,9 @@ This directory contains Architecture Decision Records for PayLink.
 
 | # | Title | Status | Date |
 |---|-------|--------|------|
-| 0001 | Modular Monolith Architecture | Accepted | 2026-11-24 |
-| 0002 | Hexagonal Ports and Adapters | Accepted | 2026-11-24 |
-| 0003 | Data Ownership | Accepted | 2026-12-13 |
+| [0001](0001-modular-monolith.md) | Modular Monolith Architecture | Proposed; team review required | 2026-12-15 |
+| [0002](0002-hexagonal-ports-and-adapters.md) | Hexagonal Ports and Adapters | Proposed; team review required | 2026-12-15 |
+| [003](003-data-ownership.md) | Data ownership | Accepted, revised | 2026-12-15 |
 
 ## How to Read These ADRs
 

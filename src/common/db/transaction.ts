@@ -17,6 +17,18 @@ export async function withTransaction<T>(
   pool: PoolLike,
   fn: (client: Queryable) => Promise<T>,
 ): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await transactionAttempt(pool, fn);
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (attempt >= 2 || (code !== '40P01' && code !== '40001')) throw error;
+    }
+  }
+}
+
+// Retry callbacks must contain transactional database work only.
+async function transactionAttempt<T>(pool: PoolLike, fn: (client: Queryable) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   let releaseError: Error | undefined;
   try {
