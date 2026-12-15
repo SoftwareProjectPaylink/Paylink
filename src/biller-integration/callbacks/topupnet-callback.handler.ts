@@ -1,12 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'crypto';
-import { BillerConfig } from '../biller.config';
+import { BILLER_CONFIG, BillerConfig } from '../biller.config';
 import { mapTopupnetError } from '../error-mapping';
 import { BillerPaymentOutcome, BillerPaymentResult } from '../models/biller.models';
 import { BILLER_RESULT_LISTENER, BillerResultListener } from '../ports/biller-result-listener.port';
-
-// Token for injecting the BillerConfig object.
-export const BILLER_CONFIG = Symbol('BILLER_CONFIG');
 
 // What happened to a callback. The controller turns this into an HTTP answer.
 export enum CallbackHandling {

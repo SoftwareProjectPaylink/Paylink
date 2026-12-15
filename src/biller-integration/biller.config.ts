@@ -1,3 +1,7 @@
+// Token for injecting the BillerConfig object (lives here, next to the type, so the module
+// and the callback handler both import it from one neutral file).
+export const BILLER_CONFIG = Symbol('BILLER_CONFIG');
+
 // All the settings the biller adapters need, collected in one place.
 export interface BillerConfig {
     electrocoUrl: string;     // where the ElectroCo mock listens
@@ -14,6 +18,11 @@ export interface BillerConfig {
 // so tests can change the environment first. A missing value falls back to the default
 // (the address on this computer; Docker sets the real addresses with environment variables).
 export function loadBillerConfig(): BillerConfig {
+    // The default secret is for development only. In production a missing secret must stop
+    // the app at startup, never silently accept callbacks signed with a well-known value.
+    if (process.env.NODE_ENV === 'production' && !process.env.CALLBACK_SECRET) {
+        throw new Error('CALLBACK_SECRET must be set when NODE_ENV is production');
+    }
     return {
         electrocoUrl: process.env.ELECTROCO_URL || 'http://localhost:4001',
         aquacoUrl: process.env.AQUACO_URL || 'http://localhost:4002',

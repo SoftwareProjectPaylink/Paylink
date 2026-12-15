@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
-import { loadBillerConfig, BillerConfig } from './biller.config';
-import { BILLER_CONFIG } from './callbacks/topupnet-callback.handler';
+import { BILLER_CONFIG, loadBillerConfig, BillerConfig } from './biller.config';
 import { createBillerGateway } from './biller-gateway.factory';
 import { BILLER_GATEWAY } from './ports/biller-gateway.port';
 

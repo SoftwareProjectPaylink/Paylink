@@ -11,10 +11,15 @@ function clearBillerEnv(): void {
     delete process.env.PAYLINK_BILLER_TIMEOUT_SECONDS;
 }
 
+const originalNodeEnv = process.env.NODE_ENV;
+
 describe('loadBillerConfig()', () => {
     // Clean before and after every test, so nothing leaks from one test to another.
     beforeEach(clearBillerEnv);
-    afterEach(clearBillerEnv);
+    afterEach(() => {
+        clearBillerEnv();
+        process.env.NODE_ENV = originalNodeEnv;
+    });
 
     it('uses the defaults when nothing is set', () => {
         const config = loadBillerConfig();
@@ -40,5 +45,16 @@ describe('loadBillerConfig()', () => {
         expect(config.electrocoUrl).toBe('http://mock-electroco:4001');
         expect(config.topupnetUrl).toBe('http://mock-topupnet:4003');
         expect(config.topupnetCallbackUrl).toBe('http://app:3000/biller-callbacks/topupnet');
+    });
+
+    it('refuses to start in production without CALLBACK_SECRET', () => {
+        process.env.NODE_ENV = 'production';
+        expect(() => loadBillerConfig()).toThrow('CALLBACK_SECRET');
+    });
+
+    it('accepts an explicit CALLBACK_SECRET in production', () => {
+        process.env.NODE_ENV = 'production';
+        process.env.CALLBACK_SECRET = 'a-real-secret';
+        expect(loadBillerConfig().callbackSecret).toBe('a-real-secret');
     });
 });
