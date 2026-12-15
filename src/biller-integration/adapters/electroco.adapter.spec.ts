@@ -14,6 +14,7 @@ const config: BillerConfig = {
     aquacoUrl: 'http://aquaco.test',
     topupnetUrl: 'http://topupnet.test',
     callbackSecret: 'test-secret',
+    topupnetCallbackUrl: 'http://paylink.test/cb',
     timeoutSeconds: 10,
 };
 

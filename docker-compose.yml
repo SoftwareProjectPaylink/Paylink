@@ -40,10 +40,26 @@ services:
       PAYLINK_UNKNOWN_PAYMENT_RETRY_POLL_SECONDS: ${PAYLINK_UNKNOWN_PAYMENT_RETRY_POLL_SECONDS:-5}
       PAYLINK_UNKNOWN_PAYMENT_RETRY_LEASE_SECONDS: ${PAYLINK_UNKNOWN_PAYMENT_RETRY_LEASE_SECONDS:-30}
       PAYLINK_UNKNOWN_PAYMENT_RETRY_BATCH_SIZE: ${PAYLINK_UNKNOWN_PAYMENT_RETRY_BATCH_SIZE:-10}
+      # Real biller adapters instead of the fake gateway (needs PAYLINK_USE_FAKE_INTEGRATIONS=true for now).
+      PAYLINK_USE_REAL_BILLERS: ${PAYLINK_USE_REAL_BILLERS:-false}
+      # These addresses are fixed on purpose (not ${...}): a copied .env has localhost values
+      # that would break them inside Docker. They are the compose service names.
+      ELECTROCO_URL: http://mock-electroco:4001
+      AQUACO_URL: http://mock-aquaco:4002
+      TOPUPNET_URL: http://mock-topupnet:4003
+      TOPUPNET_CALLBACK_URL: http://app:3000/biller-callbacks/topupnet
+      # Shared with mock-topupnet below, so signed callbacks verify.
+      CALLBACK_SECRET: ${CALLBACK_SECRET:-dev-secret}
     ports:
       - "3000:3000"
     depends_on:
       db:
+        condition: service_healthy
+      mock-electroco:
+        condition: service_healthy
+      mock-aquaco:
+        condition: service_healthy
+      mock-topupnet:
         condition: service_healthy
 
   # Phase 2: add mock-electroco, mock-aquaco, mock-topupnet services here.
@@ -74,7 +90,7 @@ services:
   mock-topupnet:
     build: ./mocks/topupnet
     environment:
-      CALLBACK_SECRET: dev-secret
+      CALLBACK_SECRET: ${CALLBACK_SECRET:-dev-secret}
       PORT: 4003
     ports:
       - "4003:4003"

@@ -15,8 +15,8 @@ interface RequestWithRawBody {
     rawBody?: Buffer;
 }
 
-// The address TopUpNet calls. It matches the default callbackUrl in
-// TopupnetAdapter: http://app:3000/biller-callbacks/topupnet
+// The address TopUpNet calls. The adapter sends it to TopUpNet from the setting
+// TOPUPNET_CALLBACK_URL (in Docker: http://app:3000/biller-callbacks/topupnet).
 @Controller('biller-callbacks')
 export class TopupnetCallbackController {
     constructor(private readonly handler: TopupnetCallbackHandler) {}

@@ -7,6 +7,7 @@ function clearBillerEnv(): void {
     delete process.env.AQUACO_URL;
     delete process.env.TOPUPNET_URL;
     delete process.env.CALLBACK_SECRET;
+    delete process.env.TOPUPNET_CALLBACK_URL;
     delete process.env.PAYLINK_BILLER_TIMEOUT_SECONDS;
 }
 
@@ -22,11 +23,22 @@ describe('loadBillerConfig()', () => {
         expect(config.aquacoUrl).toBe('http://localhost:4002');
         expect(config.topupnetUrl).toBe('http://localhost:4003');
         expect(config.callbackSecret).toBe('dev-secret');
+        expect(config.topupnetCallbackUrl).toBe('http://localhost:3000/biller-callbacks/topupnet');
     });
 
     it('reads a value from the environment', () => {
         process.env.PAYLINK_BILLER_TIMEOUT_SECONDS = '5';
         const config = loadBillerConfig();
         expect(config.timeoutSeconds).toBe(5);   // converted from text to a number
+    });
+
+    it('reads the biller addresses and the callback address from the environment', () => {
+        process.env.ELECTROCO_URL = 'http://mock-electroco:4001';
+        process.env.TOPUPNET_URL = 'http://mock-topupnet:4003';
+        process.env.TOPUPNET_CALLBACK_URL = 'http://app:3000/biller-callbacks/topupnet';
+        const config = loadBillerConfig();
+        expect(config.electrocoUrl).toBe('http://mock-electroco:4001');
+        expect(config.topupnetUrl).toBe('http://mock-topupnet:4003');
+        expect(config.topupnetCallbackUrl).toBe('http://app:3000/biller-callbacks/topupnet');
     });
 });

@@ -16,11 +16,8 @@ import { BILLER_REASON_CODES, mapTopupnetError } from '../error-mapping';
 // 202 "accepted", so we return PENDING. The real result arrives later by
 // callback (step 4.4) or by checkStatus (the re-query scheduler).
 export class TopupnetAdapter implements BillerGatewayPort {
-    // callbackUrl = the PayLink address TopUpNet will call with the result.
-    constructor(
-        private readonly config: BillerConfig,
-        private readonly callbackUrl: string = 'http://app:3000/biller-callbacks/topupnet',
-    ) {}
+    // config.topupnetCallbackUrl = the PayLink address TopUpNet will call with the result.
+    constructor(private readonly config: BillerConfig) {}
 
     // inquire: TopUpNet has no bill, so this only checks the phone number.
     // 200 {valid:true} -> FOUND (no amountDue); 404 -> NOT_FOUND.
@@ -55,7 +52,7 @@ export class TopupnetAdapter implements BillerGatewayPort {
                     phone: request.customerReference,
                     amount: request.amount, // TopUpNet takes the amount as text, so no conversion
                     reference: request.paymentReference,
-                    callbackUrl: this.callbackUrl,
+                    callbackUrl: this.config.topupnetCallbackUrl,
                 }),
                 signal: request.signal,
             });

@@ -8,6 +8,7 @@ const config: BillerConfig = {
     aquacoUrl: 'http://aquaco.test',
     topupnetUrl: 'http://topupnet.test',
     callbackSecret: 'test-secret',
+    topupnetCallbackUrl: 'http://paylink.test/cb',
     timeoutSeconds: 10,
 };
 
@@ -25,7 +26,7 @@ const payRequest = {
 const statusRequest = { billerCode: BILLER_CODES.TOPUPNET, paymentReference: 'T-1' };
 
 describe('TopupnetAdapter', () => {
-    const adapter = new TopupnetAdapter(config, 'http://paylink.test/cb');
+    const adapter = new TopupnetAdapter(config);
 
     afterEach(() => {
         jest.restoreAllMocks();
