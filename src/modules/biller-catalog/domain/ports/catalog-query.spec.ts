@@ -4,7 +4,7 @@ import {
   CatalogQueryPort,
   CatalogService,
 } from '../../../payment-processing/domain/ports/payment-api-dependencies.port';
-import { CATALOG_QUERY_PORT, CatalogQuery } from './catalog-query.port';
+import { CATALOG_QUERY_PORT, CatalogQuery } from './index';
 import { FakeCatalogQueryAdapter } from '../../infrastructure/adapters/fake-catalog-query.adapter';
 
 describe('CatalogQuery & FakeCatalogQueryAdapter', () => {

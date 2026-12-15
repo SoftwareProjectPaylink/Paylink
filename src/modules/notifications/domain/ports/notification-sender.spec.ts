@@ -4,7 +4,7 @@ import {
   AgentConfirmationNotificationPort,
 } from '../../../payment-processing/domain/ports/agent-payment-confirmation.port';
 import { PaymentDomainEvent } from '../../../payment-processing/domain/payment.types';
-import { NOTIFICATION_SENDER_PORT, NotificationSender } from './notification-sender.port';
+import { NOTIFICATION_SENDER_PORT, NotificationSender } from './index';
 import { FakeNotificationSenderAdapter } from '../../infrastructure/adapters/fake-notification-sender.adapter';
 
 describe('NotificationSender & FakeNotificationSenderAdapter', () => {

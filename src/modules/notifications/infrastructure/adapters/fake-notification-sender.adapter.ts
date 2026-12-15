@@ -7,6 +7,7 @@ export interface RecordedAgentPaymentCode {
   sentAt: Date;
 }
 
+/** In-memory NotificationSender fake that records dispatched agent confirmation codes for tests. */
 export class FakeNotificationSenderAdapter implements NotificationSender {
   private readonly sentMessages: RecordedAgentPaymentCode[] = [];
 
@@ -18,13 +19,17 @@ export class FakeNotificationSenderAdapter implements NotificationSender {
     this.sentMessages.push({
       customerAccountId,
       code,
-      expiresAt,
+      expiresAt: new Date(expiresAt),
       sentAt: new Date(),
     });
   }
 
   public getSentMessages(): readonly RecordedAgentPaymentCode[] {
-    return [...this.sentMessages];
+    return this.sentMessages.map((msg) => ({
+      ...msg,
+      expiresAt: new Date(msg.expiresAt),
+      sentAt: new Date(msg.sentAt),
+    }));
   }
 
   public clear(): void {
