@@ -1,0 +1,33 @@
+import { NotificationSender } from '../../domain/ports/notification-sender.port';
+
+export interface RecordedAgentPaymentCode {
+  customerAccountId: string;
+  code: string;
+  expiresAt: Date;
+  sentAt: Date;
+}
+
+export class FakeNotificationSenderAdapter implements NotificationSender {
+  private readonly sentMessages: RecordedAgentPaymentCode[] = [];
+
+  public async sendAgentPaymentCode(
+    customerAccountId: string,
+    code: string,
+    expiresAt: Date,
+  ): Promise<void> {
+    this.sentMessages.push({
+      customerAccountId,
+      code,
+      expiresAt,
+      sentAt: new Date(),
+    });
+  }
+
+  public getSentMessages(): readonly RecordedAgentPaymentCode[] {
+    return [...this.sentMessages];
+  }
+
+  public clear(): void {
+    this.sentMessages.length = 0;
+  }
+}
