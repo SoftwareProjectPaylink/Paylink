@@ -1,8 +1,11 @@
-// Tests for the ElectroCo adapter (the "translator" between PayLink and ElectroCo).
+// Tests for the ElectroCo adapter (the "translator" between PayLink and ElectroCo), API v2:
+// piasters instead of pounds, new field names, and signed requests.
 // No real server is used: we replace fetch with a fake that returns answers we choose.
 // Each test follows three parts: arrange (set up the fake), act (call the adapter), assert (check the result).
 
+import { createHmac } from 'crypto';
 import { ElectrocoAdapter } from './electroco.adapter';
+import { loadElectrocoOptions } from './electroco.signing';
 import { BillerInquiryStatus, BillerPaymentOutcome } from '../models/biller.models';
 import { BillerConfig } from '../biller.config';
 import { BILLER_CODES } from '../biller.constants';
@@ -26,7 +29,8 @@ function jsonResponse(body: unknown, status: number): Response {
 
 describe('ElectrocoAdapter', () => {
     // We create the adapter object once and reuse it in all tests ("new" because it is a class).
-    const adapter = new ElectrocoAdapter(config);
+    // A fixed secret and a fixed clock, so every signature in these tests is predictable.
+    const adapter = new ElectrocoAdapter(config, { signingSecret: 'test-secret', now: () => 1_700_000_000_000 });
 
     // A payment request in PayLink's common format: the amount is TEXT ("50.00"), not a number.
     const paymentRequest = {
@@ -46,20 +50,50 @@ describe('ElectrocoAdapter', () => {
     describe('inquire()', () => {
         const inquiryRequest = { billerCode: BILLER_CODES.ELECTROCO, customerReference: '1001' };
 
-        it('returns FOUND with the amount as text', async () => {
-            // Arrange: fetch will answer 200 with ElectroCo's real format (amount is a number).
+        it('returns FOUND with the amount converted from piasters to pounds as text', async () => {
+            // Arrange: ElectroCo v2 answers in whole piasters: 25000 piasters = 250 pounds.
             const fetchSpy = jest
                 .spyOn(globalThis, 'fetch')
-                .mockResolvedValue(jsonResponse({ meterNumber: '1001', amount: 250 }, 200));
+                .mockResolvedValue(jsonResponse({ meterNo: '1001', amountPiasters: 25000 }, 200));
 
             // Act: call the adapter.
             const result = await adapter.inquire(inquiryRequest);
 
-            // Assert: the adapter turned the number 250 into the text "250.00" (money rule).
+            // Assert: the port still gets pounds as text with 2 decimals (money rule).
             expect(result.status).toBe(BillerInquiryStatus.FOUND);
             expect(result.amountDue).toBe('250.00');
             // Also check WHICH address the adapter called (first argument of the first fetch call).
             expect(String(fetchSpy.mock.calls[0][0])).toBe('http://electroco.test/bills/1001');
+        });
+
+        it('converts piasters that are not whole pounds exactly (12050 -> 120.50, 1 -> 0.01)', async () => {
+            jest.spyOn(globalThis, 'fetch')
+                .mockResolvedValueOnce(jsonResponse({ meterNo: '1002', amountPiasters: 12050 }, 200))
+                .mockResolvedValueOnce(jsonResponse({ meterNo: '1002', amountPiasters: 1 }, 200));
+
+            expect((await adapter.inquire(inquiryRequest)).amountDue).toBe('120.50');
+            expect((await adapter.inquire(inquiryRequest)).amountDue).toBe('0.01');
+        });
+
+        it('returns UNAVAILABLE when the amount is missing, not a number or has a fraction', async () => {
+            jest.spyOn(globalThis, 'fetch')
+                .mockResolvedValueOnce(jsonResponse({ meterNo: '1001' }, 200))
+                .mockResolvedValueOnce(jsonResponse({ meterNo: '1001', amountPiasters: '25000' }, 200))
+                .mockResolvedValueOnce(jsonResponse({ meterNo: '1001', amountPiasters: 250.5 }, 200));
+
+            for (let i = 0; i < 3; i++) {
+                expect((await adapter.inquire(inquiryRequest)).status).toBe(BillerInquiryStatus.UNAVAILABLE);
+            }
+        });
+
+        it('returns UNAVAILABLE when ElectroCo rejects the signature (401)', async () => {
+            jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+                jsonResponse({ errorCode: 'INVALID_SIGNATURE' }, 401),
+            );
+
+            const result = await adapter.inquire(inquiryRequest);
+
+            expect(result.status).toBe(BillerInquiryStatus.UNAVAILABLE);
         });
 
         it('returns NOT_FOUND for a 404', async () => {
@@ -96,10 +130,10 @@ describe('ElectrocoAdapter', () => {
     // ---------------------------------------------------------- submitPayment
     // submitPayment = "take this payment". Money moves here, so wrong answers are dangerous.
     describe('submitPayment()', () => {
-        it('returns COMPLETED when ElectroCo says PAID, and sends a POST with a numeric amount', async () => {
+        it('returns COMPLETED when ElectroCo says PAID, and sends the v2 body in piasters', async () => {
             const fetchSpy = jest
                 .spyOn(globalThis, 'fetch')
-                .mockResolvedValue(jsonResponse({ status: 'PAID', transactionId: 'EC-1' }, 200));
+                .mockResolvedValue(jsonResponse({ status: 'PAID', txnId: 'EC-1' }, 200));
 
             const result = await adapter.submitPayment(paymentRequest);
 
@@ -113,10 +147,76 @@ describe('ElectrocoAdapter', () => {
             expect(options?.method).toBe('POST');
             // The body was sent as JSON text, so JSON.parse turns it back into an object to compare.
             expect(JSON.parse(options?.body as string)).toEqual({
-                meterNumber: '1001',
-                amount: 50, // a number: the text -> number conversion happens only inside the adapter
-                reference: 'P-1',
+                meterNo: '1001',
+                amountPiasters: 5000, // 50.00 pounds = 5000 whole piasters
+                paymentRef: 'P-1',
             });
+        });
+
+        it.each([
+            ['0.29', 29],        // 0.29 * 100 is 28.999999999999996 with floating point
+            ['1.15', 115],       // 1.15 * 100 is 114.99999999999999 with floating point
+            ['10000.00', 1_000_000],
+            ['2.5', 250],
+        ])('converts %s pounds to exactly %i piasters', async (pounds, piasters) => {
+            const fetchSpy = jest
+                .spyOn(globalThis, 'fetch')
+                .mockResolvedValue(jsonResponse({ status: 'PAID', txnId: 'EC-1' }, 200));
+
+            await adapter.submitPayment({ ...paymentRequest, amount: pounds });
+
+            const body = JSON.parse(fetchSpy.mock.calls[0][1]?.body as string);
+            expect(body.amountPiasters).toBe(piasters);
+        });
+
+        it('returns FAILED and sends nothing when the amount has a fraction of a piaster', async () => {
+            // Nothing was sent, so no money can have moved: FAILED is safe.
+            const fetchSpy = jest.spyOn(globalThis, 'fetch');
+
+            const result = await adapter.submitPayment({ ...paymentRequest, amount: '10.005' });
+
+            expect(result.outcome).toBe(BillerPaymentOutcome.FAILED);
+            expect(result.reasonCode).toBe('INVALID_AMOUNT');
+            expect(fetchSpy).not.toHaveBeenCalled();
+        });
+
+        it('returns FAILED and sends nothing when the amount is not a number', async () => {
+            const fetchSpy = jest.spyOn(globalThis, 'fetch');
+
+            const result = await adapter.submitPayment({ ...paymentRequest, amount: 'abc' });
+
+            expect(result.outcome).toBe(BillerPaymentOutcome.FAILED);
+            expect(fetchSpy).not.toHaveBeenCalled();
+        });
+
+        it('signs the request: timestamp and HMAC of timestamp, method, path and exact body', async () => {
+            const fetchSpy = jest
+                .spyOn(globalThis, 'fetch')
+                .mockResolvedValue(jsonResponse({ status: 'PAID', txnId: 'EC-1' }, 200));
+
+            await adapter.submitPayment(paymentRequest);
+
+            const [, options] = fetchSpy.mock.calls[0];
+            const headers = options?.headers as Record<string, string>;
+            const bodyText = options?.body as string;
+            // Computed here from the contract, independently of the adapter's own helper.
+            const expected = createHmac('sha256', 'test-secret')
+                .update(`1700000000000\nPOST\n/payments\n${bodyText}`)
+                .digest('hex');
+            expect(headers['X-Timestamp']).toBe('1700000000000');
+            expect(headers['X-Signature']).toBe(expected);
+        });
+
+        it('returns FAILED with INVALID_REQUEST when ElectroCo rejects the signature (401)', async () => {
+            // ElectroCo rejects before processing, so no money moved: FAILED is safe.
+            jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+                jsonResponse({ errorCode: 'INVALID_SIGNATURE' }, 401),
+            );
+
+            const result = await adapter.submitPayment(paymentRequest);
+
+            expect(result.outcome).toBe(BillerPaymentOutcome.FAILED);
+            expect(result.reasonCode).toBe('INVALID_REQUEST');
         });
 
         it('returns FAILED with ACCOUNT_NOT_FOUND when the meter is unknown', async () => {
@@ -182,6 +282,30 @@ describe('ElectrocoAdapter', () => {
             expect(String(fetchSpy.mock.calls[0][0])).toBe('http://electroco.test/payments/P-1');
         });
 
+        it('signs a GET with an empty body', async () => {
+            const fetchSpy = jest
+                .spyOn(globalThis, 'fetch')
+                .mockResolvedValue(jsonResponse({ status: 'PAID' }, 200));
+
+            await adapter.checkStatus(statusRequest);
+
+            const headers = fetchSpy.mock.calls[0][1]?.headers as Record<string, string>;
+            const expected = createHmac('sha256', 'test-secret')
+                .update('1700000000000\nGET\n/payments/P-1\n')
+                .digest('hex');
+            expect(headers['X-Signature']).toBe(expected);
+        });
+
+        it('returns UNKNOWN (never FAILED) when ElectroCo rejects the signature (401)', async () => {
+            jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+                jsonResponse({ errorCode: 'INVALID_SIGNATURE' }, 401),
+            );
+
+            const result = await adapter.checkStatus(statusRequest);
+
+            expect(result.outcome).toBe(BillerPaymentOutcome.UNKNOWN);
+        });
+
         it('returns FAILED when the status is REFUSED', async () => {
             // The lookup itself succeeds (200). The word REFUSED is inside the body.
             jest.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ status: 'REFUSED' }, 200));
@@ -208,5 +332,29 @@ describe('ElectrocoAdapter', () => {
 
             expect(result.outcome).toBe(BillerPaymentOutcome.UNKNOWN);
         });
+    });
+});
+
+describe('loadElectrocoOptions()', () => {
+    const originalEnv = { ...process.env };
+    afterEach(() => {
+        process.env = { ...originalEnv };
+    });
+
+    it('uses the development secret outside production', () => {
+        delete process.env.ELECTROCO_API_SECRET;
+        process.env.NODE_ENV = 'test';
+        expect(loadElectrocoOptions().signingSecret).toBe('dev-electroco-secret');
+    });
+
+    it('reads ELECTROCO_API_SECRET from the environment', () => {
+        process.env.ELECTROCO_API_SECRET = 'from-env';
+        expect(loadElectrocoOptions().signingSecret).toBe('from-env');
+    });
+
+    it('refuses to start in production without ELECTROCO_API_SECRET', () => {
+        delete process.env.ELECTROCO_API_SECRET;
+        process.env.NODE_ENV = 'production';
+        expect(() => loadElectrocoOptions()).toThrow('ELECTROCO_API_SECRET');
     });
 });

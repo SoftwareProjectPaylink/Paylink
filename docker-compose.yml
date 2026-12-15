@@ -50,6 +50,8 @@ services:
       TOPUPNET_CALLBACK_URL: http://app:3000/biller-callbacks/topupnet
       # Shared with mock-topupnet below, so signed callbacks verify.
       CALLBACK_SECRET: ${CALLBACK_SECRET:-dev-secret}
+      # Shared with mock-electroco below: ElectroCo v2 requests are signed with it.
+      ELECTROCO_API_SECRET: ${ELECTROCO_API_SECRET:-dev-electroco-secret}
     ports:
       - "3000:3000"
     depends_on:
@@ -67,6 +69,7 @@ services:
     build: ./mocks/electroco
     environment:
       PORT: 4001
+      ELECTROCO_API_SECRET: ${ELECTROCO_API_SECRET:-dev-electroco-secret}
     ports:
       - "4001:4001"
     healthcheck:
