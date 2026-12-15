@@ -129,6 +129,6 @@ Create views like `wallet_with_balance` for Payments to read.
 
 ## Related
 
-- [ADR-1: Modular Monolith Architecture](./0001-modular-monolith.md)
-- [ADR-2: Hexagonal Ports and Adapters](./0002-hexagonal-architecture.md)
+- [ADR 0001: Modular Monolith Architecture](./0001-modular-monolith.md)
+- [ADR 0002: Hexagonal Ports and Adapters](./0002-hexagonal-ports-and-adapters.md)
 - [Project Context: Module Ownership](./PROJECT_CONTEXT.md)
