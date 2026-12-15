@@ -58,8 +58,6 @@ npm run start:dev
 - [Architecture Decision Records](docs/adr/README.md)
 - [Payment State pattern note](docs/patterns/payment-state.md)
 - [Fraud Chain pattern note](docs/patterns/fraud-chain.md)
-- [Adapter pattern note (billers)](docs/patterns/adapter.md)
-- [Factory pattern note (billers)](docs/patterns/factory.md)
 - [ElectroCo API v2 change report](docs/change-requests/electroco-v2-change-report.md)
 - [M2 agent confirmation flow and contracts](docs/payment-processing-agent-confirmation.md)
 - [M2 Unknown-payment retry worker](docs/payment-processing-retries.md)
