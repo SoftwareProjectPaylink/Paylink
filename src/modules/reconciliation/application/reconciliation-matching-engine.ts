@@ -20,7 +20,7 @@ export class ReconciliationMatchingEngine {
     private readonly commands: PaymentCommandsPort,
   ) {}
 
-  async match(rows: SettlementCsvRow[], missingUnknownReferences: string[] = []): Promise<ReconciliationMatch[]> {
+  async match(rows: SettlementCsvRow[]): Promise<ReconciliationMatch[]> {
     const matches: ReconciliationMatch[] = [];
     for (const row of rows) {
       const payment = await this.query.findByReference(row.paylinkReference);
@@ -56,9 +56,10 @@ export class ReconciliationMatchingEngine {
     }
 
     const listed = new Set(rows.map((row) => row.paylinkReference));
-    for (const reference of missingUnknownReferences) {
-      if (listed.has(reference)) continue;
-      await this.commands.applyBillerOutcome(reference, {
+    const unknownPayments = await this.query.listUnknownPayments();
+    for (const unknown of unknownPayments) {
+      if (listed.has(unknown.reference)) continue;
+      await this.commands.applyBillerOutcome(unknown.reference, {
         outcome: BillerPaymentOutcome.FAILED,
         reasonMessage: 'Payment missing from settlement file',
       });

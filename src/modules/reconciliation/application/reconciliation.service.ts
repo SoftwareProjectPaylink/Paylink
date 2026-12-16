@@ -15,7 +15,6 @@ export interface RunReconciliationInput {
   fileName: string;
   settlementDate: string;
   csvContent?: string;
-  unknownPaymentReferences?: string[];
 }
 
 @Injectable()
@@ -52,7 +51,7 @@ export class ReconciliationService {
 
     const rows = parseSettlementCsv(csvContent!);
     const engine = new ReconciliationMatchingEngine(this.query, this.commands);
-    const matches = await engine.match(rows, input.unknownPaymentReferences);
+    const matches = await engine.match(rows);
     for (const match of matches) {
       await this.repository.saveRecord({
         id: randomUUID(),

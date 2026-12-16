@@ -1,6 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
-import { IsArray, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 
 export class RunReconciliationDto {
   @ApiProperty({ example: 'ELECTROCO' })
@@ -24,11 +23,4 @@ export class RunReconciliationDto {
   @IsString()
   csvContent?: string;
 
-  @ApiPropertyOptional({ description: 'Known Unknown payment references missing from the file' })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  @Transform(({ value }: { value: unknown }) =>
-    Array.isArray(value) ? value.map((item) => typeof item === 'string' ? item.trim() : item) : value)
-  unknownPaymentReferences?: string[];
 }
