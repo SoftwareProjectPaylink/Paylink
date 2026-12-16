@@ -59,6 +59,7 @@ describe('RefundRequests', () => {
         return operation();
       },
       findByReference: jest.fn().mockResolvedValue(payment),
+      listUnknownPayments: jest.fn().mockResolvedValue([]),
       findByIdempotencyKey: jest.fn(),
       createOrGet: jest.fn(),
       findTransitionsByReference: jest.fn(),

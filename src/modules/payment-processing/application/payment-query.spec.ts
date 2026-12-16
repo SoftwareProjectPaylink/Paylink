@@ -1,7 +1,7 @@
 import Decimal from 'decimal.js';
 import { PaymentQuery } from './payment-query';
 import { PaymentStorePort } from '../domain/ports/payment-store.port';
-import { CreatePayment, PaymentRecord } from '../domain/payment.types';
+import { PaymentRecord } from '../domain/payment.types';
 
 describe('PaymentQuery listUnknownPayments', () => {
   it('returns only Unknown payment references and total amounts', async () => {
