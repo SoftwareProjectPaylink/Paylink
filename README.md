@@ -5,11 +5,11 @@ Bill-payment and wallet backend (Year Work Project).
  
 ## Run (needs only Docker)
 ```bash
-git clone <repo-url> && cd paylink
-cp .env.example .env
-docker compose up --build
+git clone https://github.com/SoftwareProjectPaylink/Paylink.git
+cd Paylink && docker compose up --build
 ```
 Then open http://localhost:3000/health (expect `{"status":"ok",...}`) and http://localhost:3000/docs (OpenAPI).
+Copy `.env.example` to `.env` only if you also want to run the application locally with npm.
 
 Compose enables M2 payment routes with development-only fake integrations. The fake
 biller returns the configured amount and outcome, and fake events are logged rather
@@ -57,6 +57,10 @@ npm run lint
 npm test
 npm run start:dev
 ```
+
+## CI/CD
+
+GitHub Actions runs lint, build, unit coverage with a 70% threshold, and integration tests against its own PostgreSQL service on pushes and pull requests. On pushes to `main`, the deploy job builds and starts the Compose stack on its runner, waits for the application, and checks `/health`, failing if the check does not return HTTP 200. It runs on `ubuntu-latest` unless the repository variable `DEPLOY_RUNNER` selects a self-hosted runner. This verifies the stack; it is not a persistent server deployment. The Compose stack runs with the RabbitMQ broker enabled, while `.env.example` keeps it disabled for local runs.
 
 ## Architecture and project evidence
 
