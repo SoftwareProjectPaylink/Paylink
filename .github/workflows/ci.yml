@@ -38,6 +38,8 @@ jobs:
         run: npm run build
       - name: Run unit tests
         run: npm test -- --runInBand
+      - name: Run unit tests with coverage
+        run: npm run test:cov
       - name: Provision connections for the 100-way concurrency test
         env:
           POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
@@ -51,8 +53,8 @@ jobs:
             sleep 1
           done
           exit 1
-      - name: Run migrations and all tests with coverage
-        run: npm run test:cov
+      - name: Run integration tests
+        run: npm run test:int
       - name: Print M1 coverage in the job summary
         if: always()
         run: node test/coverage-summary.cjs

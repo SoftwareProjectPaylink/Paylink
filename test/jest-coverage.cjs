@@ -4,8 +4,7 @@ const { jest: unit } = require('../package.json');
 module.exports = {
   ...unit,
   rootDir: '..',
-  testRegex: 'src/.*\.(spec|int-spec)\.ts$',
-  globalSetup: '<rootDir>/test/int-global-setup.ts',
+  testRegex: 'src/.*\\.spec\\.ts$',
   collectCoverage: true,
   collectCoverageFrom: [
     'src/modules/**/{domain,application}/**/*.ts',
