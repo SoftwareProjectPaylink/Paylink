@@ -1,7 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
-  AGENT_CONFIRMATION_NOTIFICATION_PORT,
   AgentConfirmationNotificationPort,
 } from '../../payment-processing/domain/ports/agent-payment-confirmation.port';
 import { PaymentDomainEvent } from '../../payment-processing/domain/payment.types';
