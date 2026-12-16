@@ -36,7 +36,7 @@ describe('NotificationObserver', () => {
     const records: Array<{ status: string; retryCount: number }> = [];
     const repository = {
       create: async () => {
-        records.push({ status: 'PENDING', retryCount: 0 });
+        return { id: 'notification-1' };
       },
       markSent: async () => undefined,
       markFailed: async (_id: string, retryCount: number) => {
@@ -57,7 +57,7 @@ describe('NotificationObserver', () => {
     const push = { sendPush: async (_accountId: string, message: string) => { pushMessages.push(message); } };
     const email = { sendEmail: async () => undefined };
     const repository = {
-      create: async () => undefined,
+      create: async () => ({ id: 'notification-2' }),
       markSent: async () => undefined,
       markFailed: async () => undefined,
     };

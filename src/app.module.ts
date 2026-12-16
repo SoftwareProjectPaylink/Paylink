@@ -10,6 +10,9 @@ import { BillerCatalogModule } from './modules/biller-catalog/biller-catalog.mod
 import { FeesModule } from './modules/fees-commissions/fees.module';
 import { fakePaymentIntegrationProviders } from './modules/payment-processing/infrastructure/fakes/fake-payment-integrations';
 import { PaymentProcessingModule } from './modules/payment-processing/payment-processing.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
+import { DOMAIN_EVENT_PUBLISHER } from './modules/payment-processing/domain/ports/domain-event-publisher.port';
+import { ObservingDomainEventPublisher } from './modules/notifications/application/observing-domain-event-publisher';
 
 const fakePaymentEnabled = process.env.PAYLINK_USE_FAKE_INTEGRATIONS === 'true';
 if (fakePaymentEnabled && !['development', 'test'].includes(process.env.NODE_ENV ?? '')) {
@@ -28,10 +31,14 @@ function paymentModules() {
   if (!fakePaymentEnabled) return [];
 
   const providers: Provider[] = fakePaymentIntegrationProviders().filter(
-    provider => !(realBillersEnabled && (provider as { provide?: unknown }).provide === BILLER_GATEWAY),
+    provider => !(
+      (realBillersEnabled && (provider as { provide?: unknown }).provide === BILLER_GATEWAY)
+      || (provider as { provide?: unknown }).provide === DOMAIN_EVENT_PUBLISHER
+    ),
   );
+  providers.push({ provide: DOMAIN_EVENT_PUBLISHER, useExisting: ObservingDomainEventPublisher });
   const paymentModule = PaymentProcessingModule.register({
-    imports: realBillersEnabled ? [BillerIntegrationModule] : [],
+    imports: [NotificationsModule, ...(realBillersEnabled ? [BillerIntegrationModule] : [])],
     providers,
   });
   // Pass the SAME paymentModule object to both, so Nest builds the payment module only once.
@@ -41,7 +48,15 @@ function paymentModules() {
 }
 
 @Module({
-  imports: [DbModule, AuditModule, AccountsModule, FeesModule, BillerCatalogModule, ...paymentModules()],
+  imports: [
+    DbModule,
+    AuditModule,
+    AccountsModule,
+    FeesModule,
+    BillerCatalogModule,
+    NotificationsModule,
+    ...paymentModules(),
+  ],
   controllers: [HealthController],
 })
 export class AppModule {}
