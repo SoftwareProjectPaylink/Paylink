@@ -20,6 +20,7 @@ import { BillerGatewayPort } from '../../../biller-integration/ports/biller-gate
 import { DomainEventPublisher } from '../domain/ports/domain-event-publisher.port';
 import { UnknownPaymentRetryPolicy } from '../domain/ports/unknown-payment-retry.port';
 import { PayBillCommand, PaymentProcessing } from '../application/payment-processing';
+import { PaymentQuery } from '../application/payment-query';
 import { RefundRequests } from '../application/refund-requests';
 import { AgentPaymentConfirmations } from '../application/agent-payment-confirmations';
 import { PostgresPaymentStore } from './postgres-payment-store';
@@ -332,6 +333,23 @@ describe('PaymentProcessing transaction boundaries', () => {
       type: 'PaymentFailed',
       payment: expect.objectContaining({ reason: refusal }),
     }));
+  });
+
+  it('lists Unknown payment references and Decimal totals through PaymentQuery', async () => {
+    const unknownGateway: BillerGatewayPort = {
+      inquire: jest.fn(),
+      submitPayment: jest.fn().mockResolvedValue({ outcome: BillerPaymentOutcome.UNKNOWN }),
+      checkStatus: jest.fn(),
+    };
+    const unknownProcessing = makeProcessing(unknownGateway);
+    const payment = await unknownProcessing.pay(command('list-unknown'));
+    const query = new PaymentQuery(payments);
+
+    const unknowns = await query.listUnknownPayments();
+
+    expect(unknowns).toEqual([
+      { reference: payment.reference, amount: new Decimal('102.50') },
+    ]);
   });
 
   it('keeps funds held when the biller gateway reports a timeout as UNKNOWN', async () => {

@@ -12,6 +12,7 @@ import {
   UnknownPaymentRetryQueuePort,
 } from '../domain/ports/unknown-payment-retry.port';
 import Decimal from 'decimal.js';
+import { UnknownPaymentSummary } from '../domain/ports/payment-store.port';
 
 interface PaymentRow {
   reference: string;
@@ -161,6 +162,19 @@ export class PostgresPaymentStore implements PaymentStorePort, PaymentHistoryPor
       [reference],
     );
     return rows[0] ? mapPayment(rows[0]) : undefined;
+  }
+
+  async listUnknownPayments(): Promise<UnknownPaymentSummary[]> {
+    const { rows } = await this.pool.query<{ reference: string; total: string }>(
+      `SELECT reference, total
+       FROM payments
+       WHERE state='Unknown'
+       ORDER BY created_at ASC, reference ASC`,
+    );
+    return rows.map(row => ({
+      reference: row.reference,
+      amount: new Decimal(row.total),
+    }));
   }
 
   async findTransitionsByReference(reference: string): Promise<PaymentTransitionRecord[]> {

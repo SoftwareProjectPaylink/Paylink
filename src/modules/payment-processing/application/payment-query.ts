@@ -13,4 +13,8 @@ export class PaymentQuery implements PaymentQueryPort {
   findHistory(reference: string) {
     return this.store.findTransitionsByReference(reference);
   }
+
+  listUnknownPayments() {
+    return this.store.listUnknownPayments();
+  }
 }
