@@ -16,6 +16,11 @@ biller returns the configured amount and outcome, and fake events are logged rat
 than delivered to notification providers. These fakes must not be used for production
 payments.
 
+Compose also starts RabbitMQ. Set `PAYLINK_USE_BROKER=true` in the app environment to
+publish payment events to RabbitMQ; the in-process publisher remains the default for
+unit tests and local `.env.example` settings. The app waits for PostgreSQL and RabbitMQ
+health before startup.
+
 Agent payments use a separate confirmation-code request before `POST /payments`.
 The development notification fake does not deliver codes; see the [M2 agent
 confirmation contract](docs/payment-processing-agent-confirmation.md) for the API
@@ -81,6 +86,29 @@ application DATABASE_URL and checks the connected database name before each
 reset. Leave TEST_DATABASE_URL unset for the Docker setup. Only set it to
 use another disposable local database named paylink_test. Never point it at
 data you need to keep. Do not run multiple test processes against one database.
+
+## Rollback
+
+Redeploy the previous known-good commit or image tag with Docker Compose:
+
+```sh
+git checkout <previous-commit>
+docker compose up -d --build
+```
+
+For the previous container image tag, use the image/tag recorded by the deployment
+job in the Compose configuration or deployment environment, then rerun
+`docker compose up -d --build`.
+
+If the deployed migrations introduce an incompatible schema, roll the database
+back with the repository's real migration command:
+
+```sh
+npm run migrate:down
+```
+
+Run one migration rollback at a time and verify `/health` after each step. Do not
+run `migrate:down` unless the corresponding migration is safe to reverse.
 
 ## Workflow and branch protection
 - All work is done on a branch and merged into `main` through a pull request.

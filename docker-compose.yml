@@ -54,10 +54,10 @@ services:
       PAYLINK_UNKNOWN_PAYMENT_RETRY_POLL_SECONDS: ${PAYLINK_UNKNOWN_PAYMENT_RETRY_POLL_SECONDS:-5}
       PAYLINK_UNKNOWN_PAYMENT_RETRY_LEASE_SECONDS: ${PAYLINK_UNKNOWN_PAYMENT_RETRY_LEASE_SECONDS:-30}
       PAYLINK_UNKNOWN_PAYMENT_RETRY_BATCH_SIZE: ${PAYLINK_UNKNOWN_PAYMENT_RETRY_BATCH_SIZE:-10}
-      PAYLINK_USE_BROKER: ${PAYLINK_USE_BROKER:-false}
+      PAYLINK_USE_BROKER: true
       RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
       # Real biller adapters instead of the fake gateway (needs PAYLINK_USE_FAKE_INTEGRATIONS=true for now).
-      PAYLINK_USE_REAL_BILLERS: ${PAYLINK_USE_REAL_BILLERS:-false}
+      PAYLINK_USE_REAL_BILLERS: true
       # These addresses are fixed on purpose (not ${...}): a copied .env has localhost values
       # that would break them inside Docker. They are the compose service names.
       ELECTROCO_URL: http://mock-electroco:4001
@@ -72,6 +72,8 @@ services:
       - "3000:3000"
     depends_on:
       db:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
       mock-electroco:
         condition: service_healthy

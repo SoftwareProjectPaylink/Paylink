@@ -61,10 +61,20 @@
       "^.+\\.ts$": "ts-jest"
     },
     "collectCoverageFrom": [
-      "**/*.ts",
+      "modules/**/{domain,application}/**/*.ts",
+      "!**/*.spec.ts",
+      "!**/*.int-spec.ts",
+      "!**/*.module.ts",
+      "!**/api/**",
+      "!**/infrastructure/**",
       "!main.ts"
     ],
     "coverageDirectory": "../coverage",
+    "coverageThreshold": {
+      "global": {
+        "lines": 70
+      }
+    },
     "testEnvironment": "node"
   }
 }
