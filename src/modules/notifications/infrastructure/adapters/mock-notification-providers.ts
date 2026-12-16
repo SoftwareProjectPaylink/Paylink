@@ -3,7 +3,7 @@ import { EmailPort, PushPort, SmsProviderPort } from '../../domain/ports/notific
 
 @Injectable()
 export class MockSmsProvider implements SmsProviderPort {
-  constructor(private failureMode = false) {}
+  private failureMode = false;
 
   setFailureMode(enabled: boolean): void {
     this.failureMode = enabled;
