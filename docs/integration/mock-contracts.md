@@ -6,7 +6,7 @@ The written agreement between the three fake billers (mocks), the translators (a
 
 | Biller    | Style                    | Compose service | Port | Speed                              |
 |-----------|--------------------------|-----------------|------|------------------------------------|
-| ElectroCo | REST, JSON               | mock-electroco  | 4001 | Under 1 second                     |
+| ElectroCo | REST, JSON (API v2)      | mock-electroco  | 4001 | Under 1 second                     |
 | AquaCo    | XML over HTTP            | mock-aquaco     | 4002 | 2 to 4 seconds                     |
 | TopUpNet  | REST, JSON, asynchronous | mock-topupnet   | 4003 | Instant "accepted", callback later |
 
@@ -16,15 +16,44 @@ General rules:
 - Every payment is identified by the PayLink `reference`.
 - Paying the same `reference` twice returns the same result, so there is never a double payment.
 
-## 2. ElectroCo (REST, JSON)
+## 2. ElectroCo (REST, JSON, API v2)
 
-Amounts are JSON numbers in pounds (v1).
+ElectroCo moved from API v1 to v2 (Phase 2 change request). v2 differs from v1 in three ways:
 
-| Action  | Request                                             | Success answer                                    | Error answer                           |
-|---------|-----------------------------------------------------|---------------------------------------------------|----------------------------------------|
-| Inquiry | `GET /bills/{meterNumber}`                          | `200` `{meterNumber, amount}`                     | `404` `{errorCode: "METER_NOT_FOUND"}` |
-| Pay     | `POST /payments` `{meterNumber, amount, reference}` | `200` `{status: "PAID", transactionId}`           | `422` `{status: "REFUSED", errorCode}` |
-| Status  | `GET /payments/{reference}`                         | `200` `{status: "PAID"}` or `{status: "REFUSED"}` | `404` `{status: "NOT_FOUND"}`          |
+| What           | v1                                   | v2                                                   |
+|----------------|--------------------------------------|------------------------------------------------------|
+| Field names    | `meterNumber`, `amount`, `reference`, `transactionId` | `meterNo`, `amountPiasters`, `paymentRef`, `txnId` |
+| Amounts        | JSON number in pounds (`250`)        | whole number of piasters (`25000`); 1 pound = 100 piasters |
+| Authentication | none                                 | every request is signed (see "Request signing")      |
+
+The paths, status codes, `status` values (`PAID`, `REFUSED`, `NOT_FOUND`) and error codes are unchanged.
+
+| Action  | Request                                                          | Success answer                                     | Error answer                                 |
+|---------|------------------------------------------------------------------|----------------------------------------------------|----------------------------------------------|
+| Inquiry | `GET /bills/{meterNumber}`                                       | `200` `{meterNo, amountPiasters}`                  | `404` `{errorCode: "METER_NOT_FOUND"}`       |
+| Pay     | `POST /payments` `{meterNo, amountPiasters, paymentRef}`         | `200` `{status: "PAID", txnId}`                    | `422` `{status: "REFUSED", errorCode}`       |
+| Status  | `GET /payments/{paymentRef}`                                     | `200` `{status: "PAID"}` or `{status: "REFUSED"}`  | `404` `{status: "NOT_FOUND"}`                |
+
+Any signed request that fails the check gets `401` `{errorCode: "INVALID_SIGNATURE"}`.
+
+### Request signing
+
+The brief only says "every request must be signed". The details below are our assumption and are
+written here so the mock, the adapter and the tests agree.
+
+- Headers on every request (GET and POST): `X-Timestamp` and `X-Signature`.
+- `X-Timestamp` is the sender's clock in milliseconds since 1970, as text.
+- `X-Signature` is the HMAC-SHA256, in hex, of this text, made with the shared secret:
+  `timestamp` + `\n` + `METHOD` + `\n` + `path and query as sent` + `\n` + `exact body text`.
+  The body text is the exact JSON that is sent, or empty for a GET.
+- The mock refuses a timestamp more than 5 minutes away from its own clock.
+- The secret is configuration: `ELECTROCO_API_SECRET` (development default `dev-electroco-secret`),
+  set on both the app and `mock-electroco`. In production the app refuses to start without it.
+- How PayLink treats a `401`: a payment becomes `FAILED` (ElectroCo refused before processing, so no
+  money moved; it is a configuration problem), an inquiry is `UNAVAILABLE`, and a status check stays
+  `UNKNOWN`.
+- PayLink converts pounds to piasters with exact decimal arithmetic. An amount with a fraction of a
+  piaster (for example `10.005`) is `FAILED` with `INVALID_AMOUNT` and nothing is sent.
 
 ## 3. AquaCo (XML over HTTP)
 
@@ -78,7 +107,7 @@ Callback (the mock calls PayLink later):
 
 - `status` is `"success"` or `"failed"` (lowercase here, but uppercase on the status endpoint).
 - `reasonCode` is `null` when `success`. When `failed` it is `INVALID_PHONE` (unknown phone) or `REFUSED` (`callbackResult` is `failed`).
-- `X-Signature` is the HMAC-SHA256 of the exact JSON text of the body, written in hex, made with a secret shared by TopUpNet and PayLink. The secret is kept in configuration (`CALLBACK_SECRET`, default `dev-secret`) on both sides (FR-33).
+- `X-Signature` is the HMAC-SHA256 of the exact JSON text of the body, written in hex, made with a secret shared by TopUpNet and PayLink. The secret is kept in configuration (`CALLBACK_SECRET`, default `dev-secret`) on both sides.
 - A repeated `reference` returns the same `202` and never starts a second callback.
 - A malformed request (`422`) is not stored and has no callback.
 

@@ -3,7 +3,9 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // rawBody: true keeps the original request text on req.rawBody,
+  // which the callback signature check needs.
+  const app = await NestFactory.create(AppModule, { rawBody: true });
   const config = new DocumentBuilder()
     .setTitle('PayLink API')
     .setVersion('0.1.0')
