@@ -67,6 +67,31 @@ describe('Biller Catalog API & Postgres CatalogQuery (PostgreSQL)', () => {
     await app?.close();
   });
 
+  it('loads the seeded billers and serves them from GET /billers', async () => {
+    const customerList = await request('GET', '/billers', 200, customerId);
+
+    const expected = [
+      { code: 'ELECTROCO', integrationStyle: 'REST', billType: 'ELECTRICITY', field: 'meterNumber', requiresInquiry: true },
+      { code: 'AQUACO', integrationStyle: 'SOAP', billType: 'WATER', field: 'meterNumber', requiresInquiry: true },
+      { code: 'TOPUPNET', integrationStyle: 'ASYNC_CALLBACK', billType: 'MOBILE', field: 'phoneNumber', requiresInquiry: false },
+      { code: 'NETCO', integrationStyle: 'BATCH_CSV', billType: 'INTERNET', field: 'subscriberNumber', requiresInquiry: false },
+    ];
+
+    for (const seed of expected) {
+      const biller = customerList.find((entry: { code: string }) => entry.code === seed.code);
+      expect(biller).toBeDefined();
+      expect(biller.integrationStyle).toBe(seed.integrationStyle);
+      expect(biller.services).toHaveLength(1);
+      expect(biller.services[0].billType).toBe(seed.billType);
+      expect(biller.services[0].requiresInquiry).toBe(seed.requiresInquiry);
+      expect(biller.services[0].minAmount).toBe('5.00');
+      expect(biller.services[0].maxAmount).toBe('10000.00');
+      expect(JSON.parse(biller.services[0].inputRules)).toEqual([
+        { name: seed.field, required: true },
+      ]);
+    }
+  });
+
   it('rejects non-admin users on admin catalog endpoints with 403', async () => {
     await request('POST', '/admin/billers', 403, customerId, {
       code: 'FORBIDDEN_CO',
@@ -81,13 +106,13 @@ describe('Biller Catalog API & Postgres CatalogQuery (PostgreSQL)', () => {
     const inputRules = JSON.stringify([{ name: 'meterNumber', required: true, pattern: '^\\d{8}$' }]);
 
     const createdBiller = await request('POST', '/admin/billers', 201, adminId, {
-      code: 'electroco',
-      name: 'ElectroCo',
+      code: 'testco',
+      name: 'TestCo',
       integrationStyle: 'REST',
       isActive: true,
-      reason: 'Onboard ElectroCo',
+      reason: 'Onboard TestCo',
     });
-    expect(createdBiller.code).toBe('ELECTROCO');
+    expect(createdBiller.code).toBe('TESTCO');
 
     const createdService = await request(
       'POST',
@@ -125,14 +150,14 @@ describe('Biller Catalog API & Postgres CatalogQuery (PostgreSQL)', () => {
 
     // Customer catalog hides disabled services
     const customerList = await request('GET', '/billers', 200, customerId);
-    const electroEntry = customerList.find((b: { code: string }) => b.code === 'ELECTROCO');
-    expect(electroEntry).toBeDefined();
-    expect(electroEntry.services).toHaveLength(1);
-    expect(electroEntry.services[0].id).toBe(createdService.id);
-    expect(electroEntry.services[0].inputRules).toBe(inputRules);
+    const testEntry = customerList.find((b: { code: string }) => b.code === 'TESTCO');
+    expect(testEntry).toBeDefined();
+    expect(testEntry.services).toHaveLength(1);
+    expect(testEntry.services[0].id).toBe(createdService.id);
+    expect(testEntry.services[0].inputRules).toBe(inputRules);
 
     // CatalogQuery matches M2's CatalogQueryPort shape with Decimal limits
-    const queried = await catalogQuery.getService('electroco');
+    const queried = await catalogQuery.getService('testco');
     expect(queried).toBeDefined();
     expect(queried?.active).toBe(true);
     expect(queried?.requiresInquiry).toBe(true);
@@ -144,7 +169,7 @@ describe('Biller Catalog API & Postgres CatalogQuery (PostgreSQL)', () => {
 
     // Update biller and service
     await request('PUT', `/admin/billers/${createdBiller.id}`, 200, adminId, {
-      name: 'ElectroCo Egypt',
+      name: 'TestCo Egypt',
       integrationStyle: 'REST',
       isActive: true,
       reason: 'Update display name',
@@ -163,24 +188,24 @@ describe('Biller Catalog API & Postgres CatalogQuery (PostgreSQL)', () => {
 
     // Admin list shows disabled entries too
     const adminList = await request('GET', '/admin/billers', 200, adminId);
-    const adminElectro = adminList.find((b: { code: string }) => b.code === 'ELECTROCO');
-    expect(adminElectro.name).toBe('ElectroCo Egypt');
-    expect(adminElectro.services).toHaveLength(2);
+    const adminTest = adminList.find((b: { code: string }) => b.code === 'TESTCO');
+    expect(adminTest.name).toBe('TestCo Egypt');
+    expect(adminTest.services).toHaveLength(2);
 
     // Disable biller -> hidden from customer list and CatalogQuery reports active: false
     await request('PATCH', `/admin/billers/${createdBiller.id}/disable`, 200, adminId, {
       reason: 'Temporary outage',
     });
     const listWhileDisabled = await request('GET', '/billers', 200, customerId);
-    expect(listWhileDisabled.some((b: { code: string }) => b.code === 'ELECTROCO')).toBe(false);
-    expect((await catalogQuery.getService('ELECTROCO'))?.active).toBe(false);
+    expect(listWhileDisabled.some((b: { code: string }) => b.code === 'TESTCO')).toBe(false);
+    expect((await catalogQuery.getService('TESTCO'))?.active).toBe(false);
 
     // Re-enable biller -> visible again
     await request('PATCH', `/admin/billers/${createdBiller.id}/enable`, 200, adminId, {
       reason: 'Recovered',
     });
     const listAfterEnable = await request('GET', '/billers', 200, customerId);
-    expect(listAfterEnable.some((b: { code: string }) => b.code === 'ELECTROCO')).toBe(true);
+    expect(listAfterEnable.some((b: { code: string }) => b.code === 'TESTCO')).toBe(true);
 
     // Enable then disable the second service
     await request('PATCH', `/admin/services/${disabledService.id}/enable`, 200, adminId, {
