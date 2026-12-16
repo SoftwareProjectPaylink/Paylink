@@ -10,6 +10,7 @@ describe('HealthController', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+    jest.useRealTimers();
     delete process.env.PAYLINK_USE_BROKER;
     delete process.env.RABBITMQ_URL;
   });
@@ -51,16 +52,25 @@ describe('HealthController', () => {
     }
   });
 
-  it('uses a bounded database query and reports its timeout as unhealthy', async () => {
+  it('returns unhealthy when the database probe exceeds its timeout', async () => {
     process.env.PAYLINK_USE_BROKER = 'false';
-    const db = { query: jest.fn().mockRejectedValue(new Error('query timeout')) } as unknown as Pool;
+    jest.useFakeTimers();
+    const db = { query: jest.fn(() => new Promise<never>(() => {})) } as unknown as Pool;
     const controller = new HealthController(db);
-
-    await expect(controller.check()).rejects.toBeInstanceOf(ServiceUnavailableException);
-    expect(db.query).toHaveBeenCalledWith({
-      text: 'SELECT 1',
-      query_timeout: 1500,
+    let settled = false;
+    const check = controller.check().catch((error: unknown) => {
+      settled = true;
+      expect(error).toBeInstanceOf(ServiceUnavailableException);
+      expect((error as ServiceUnavailableException).getResponse()).toMatchObject({
+        status: 'unhealthy',
+        failed: ['database'],
+      });
     });
+
+    await jest.advanceTimersByTimeAsync(1500);
+    expect(settled).toBe(true);
+    expect(db.query).toHaveBeenCalledWith('SELECT 1');
+    await check;
   });
 
   it('returns HTTP 503 and names RabbitMQ when broker mode is enabled', async () => {
