@@ -8,6 +8,8 @@ import { RECONCILIATION_REPOSITORY_PORT } from './domain/reconciliation-reposito
 import { SETTLEMENT_FILE_PORT } from './domain/settlement-file.port';
 import { PostgresReconciliationRepository } from './infrastructure/adapters/postgres-reconciliation.repository';
 import { PostgresSettlementFileAdapter } from './infrastructure/adapters/postgres-settlement-file.adapter';
+import { ReconciliationBrokerConsumer } from './application/reconciliation-broker-consumer';
+import { RabbitMqReconciliationClient } from './infrastructure/adapters/rabbitmq-reconciliation-client';
 
 @Module({})
 export class ReconciliationModule {
@@ -21,6 +23,8 @@ export class ReconciliationModule {
         ReconciliationService,
         PostgresReconciliationRepository,
         PostgresSettlementFileAdapter,
+        ReconciliationBrokerConsumer,
+        RabbitMqReconciliationClient,
         { provide: RECONCILIATION_REPOSITORY_PORT, useExisting: PostgresReconciliationRepository },
         { provide: SETTLEMENT_FILE_PORT, useExisting: PostgresSettlementFileAdapter },
       ],

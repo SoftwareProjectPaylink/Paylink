@@ -14,12 +14,18 @@ import {
 } from './domain/ports/notification-repository.port';
 import { MockEmailProvider, MockPushProvider, MockSmsProvider } from './infrastructure/adapters/mock-notification-providers';
 import { PostgresNotificationRepository } from './infrastructure/adapters/postgres-notification.repository';
+import { BrokerDomainEventPublisher } from './application/broker-domain-event-publisher';
+import { NotificationBrokerConsumer } from './application/notification-broker-consumer';
+import { RabbitMqBrokerClient } from './infrastructure/adapters/rabbitmq-broker-client';
 
 @Module({
   imports: [DbModule],
   providers: [
     NotificationObserver,
     PostgresNotificationRepository,
+    RabbitMqBrokerClient,
+    BrokerDomainEventPublisher,
+    NotificationBrokerConsumer,
     MockSmsProvider,
     MockEmailProvider,
     MockPushProvider,
@@ -34,6 +40,8 @@ import { PostgresNotificationRepository } from './infrastructure/adapters/postgr
   exports: [
     NotificationObserver,
     ObservingDomainEventPublisher,
+    BrokerDomainEventPublisher,
+    RabbitMqBrokerClient,
     AGENT_CONFIRMATION_NOTIFICATION_PORT,
     DOMAIN_EVENT_PUBLISHER,
   ],
