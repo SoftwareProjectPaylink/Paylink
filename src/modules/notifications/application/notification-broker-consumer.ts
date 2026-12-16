@@ -3,7 +3,7 @@ import { BrokerPaymentEventConsumer } from './payment-event-broker-consumer';
 import { NotificationObserver } from './notification-observer';
 import { RabbitMqBrokerClient } from '../infrastructure/adapters/rabbitmq-broker-client';
 
-const PAYMENT_EVENT_TYPES = [
+export const PAYMENT_EVENT_ROUTING_KEYS = [
   'PaymentCompleted',
   'PaymentFailed',
   'PaymentRejected',
@@ -24,7 +24,7 @@ export class NotificationBrokerConsumer implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     if (process.env.PAYLINK_USE_BROKER !== 'true') return;
-    for (const routingKey of PAYMENT_EVENT_TYPES) {
+    for (const routingKey of PAYMENT_EVENT_ROUTING_KEYS) {
       await this.broker.subscribe(routingKey, (event) => this.consumer.consume(event));
     }
   }
