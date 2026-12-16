@@ -15,6 +15,8 @@ import { DOMAIN_EVENT_PUBLISHER } from './modules/payment-processing/domain/port
 import { ObservingDomainEventPublisher } from './modules/notifications/application/observing-domain-event-publisher';
 import { ReconciliationModule } from './modules/reconciliation/reconciliation.module';
 import { BrokerDomainEventPublisher } from './modules/notifications/application/broker-domain-event-publisher';
+import { CATALOG_QUERY_PORT } from './modules/biller-catalog/domain/ports/catalog-query.port';
+import { AGENT_CONFIRMATION_NOTIFICATION_PORT } from './modules/payment-processing/domain/ports/agent-payment-confirmation.port';
 
 const fakePaymentEnabled = process.env.PAYLINK_USE_FAKE_INTEGRATIONS === 'true';
 if (fakePaymentEnabled && !['development', 'test'].includes(process.env.NODE_ENV ?? '')) {
@@ -36,6 +38,8 @@ function paymentModules() {
     provider => !(
       (realBillersEnabled && (provider as { provide?: unknown }).provide === BILLER_GATEWAY)
       || (provider as { provide?: unknown }).provide === DOMAIN_EVENT_PUBLISHER
+      || (provider as { provide?: unknown }).provide === CATALOG_QUERY_PORT
+      || (provider as { provide?: unknown }).provide === AGENT_CONFIRMATION_NOTIFICATION_PORT
     ),
   );
   const brokerEnabled = process.env.PAYLINK_USE_BROKER === 'true';
@@ -44,7 +48,11 @@ function paymentModules() {
     useExisting: brokerEnabled ? BrokerDomainEventPublisher : ObservingDomainEventPublisher,
   });
   const paymentModule = PaymentProcessingModule.register({
-    imports: [NotificationsModule, ...(realBillersEnabled ? [BillerIntegrationModule] : [])],
+    imports: [
+      NotificationsModule,
+      BillerCatalogModule,
+      ...(realBillersEnabled ? [BillerIntegrationModule] : []),
+    ],
     providers,
   });
   const reconciliationModule = ReconciliationModule.register({ imports: [paymentModule] });
