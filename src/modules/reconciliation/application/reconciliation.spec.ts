@@ -76,4 +76,29 @@ describe('settlement reconciliation', () => {
       result: expect.objectContaining({ outcome: BillerPaymentOutcome.COMPLETED }),
     });
   });
+
+  it('marks an explicitly known Unknown payment failed when missing from the file', async () => {
+    const query: PaymentQueryPort = {
+      findByReference: async () => payment('Unknown'),
+      findHistory: async () => [],
+    };
+    let outcome;
+    const commands: PaymentCommandsPort = {
+      applyBillerOutcome: async (reference, result) => {
+        outcome = { reference, result };
+        return payment('Failed');
+      },
+    };
+    const engine = new ReconciliationMatchingEngine(query, commands);
+
+    await engine.match([], ['PAY-1']);
+
+    expect(outcome).toEqual({
+      reference: 'PAY-1',
+      result: expect.objectContaining({
+        outcome: BillerPaymentOutcome.FAILED,
+        reasonMessage: 'Payment missing from settlement file',
+      }),
+    });
+  });
 });

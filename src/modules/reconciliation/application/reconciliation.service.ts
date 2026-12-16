@@ -33,6 +33,9 @@ export class ReconciliationService {
     if (csvContent === undefined) {
       csvContent = await this.files.load(input.fileName);
     }
+    if (existing && csvContent === undefined) {
+      return { fileExists: false, differences: [] };
+    }
     if (!existing && csvContent === undefined) {
       return { fileExists: false, differences: [] };
     }

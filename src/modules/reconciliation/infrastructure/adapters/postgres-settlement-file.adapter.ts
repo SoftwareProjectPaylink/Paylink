@@ -18,15 +18,16 @@ export class PostgresSettlementFileAdapter implements SettlementFilePort {
     const biller = await this.pool.query('SELECT id FROM billers WHERE code=$1', [record.billerCode]);
     if (!biller.rows[0]) throw new Error(`Biller ${record.billerCode} was not found`);
     const id = record.id || randomUUID();
-    await this.pool.query(
+    const saved = await this.pool.query(
       `INSERT INTO settlement_files (id,biller_id,file_name,settlement_date,status,received_at)
        VALUES ($1,$2,$3,$4,$5,clock_timestamp())
        ON CONFLICT (file_name) DO UPDATE
-       SET status='RECEIVED', received_at=clock_timestamp()`,
+       SET status='RECEIVED', received_at=clock_timestamp()
+       RETURNING id`,
       [id, (biller.rows[0] as { id: string }).id, record.fileName, record.settlementDate, record.status],
     );
     this.contents.set(record.fileName, csvContent);
-    return { ...record, id };
+    return { ...record, id: (saved.rows[0] as { id: string }).id };
   }
 
   async find(fileName: string): Promise<SettlementFileRecord | undefined> {
