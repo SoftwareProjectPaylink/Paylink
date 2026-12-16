@@ -34,6 +34,7 @@ describe('settlement reconciliation', () => {
     const query: PaymentQueryPort = {
       findByReference: async () => payment('Failed'),
       findHistory: async () => [],
+      listUnknownPayments: async () => [],
     };
     const commands: PaymentCommandsPort = {
       applyBillerOutcome: async () => payment('Failed'),
@@ -57,6 +58,7 @@ describe('settlement reconciliation', () => {
     const query: PaymentQueryPort = {
       findByReference: async () => payment('Unknown'),
       findHistory: async () => [],
+      listUnknownPayments: async () => [],
     };
     let outcome;
     const commands: PaymentCommandsPort = {
@@ -81,6 +83,9 @@ describe('settlement reconciliation', () => {
     const query: PaymentQueryPort = {
       findByReference: async () => payment('Unknown'),
       findHistory: async () => [],
+      listUnknownPayments: async () => [
+        { reference: 'PAY-1', amount: new Decimal('352.50') },
+      ],
     };
     let outcome;
     const commands: PaymentCommandsPort = {
@@ -91,7 +96,7 @@ describe('settlement reconciliation', () => {
     };
     const engine = new ReconciliationMatchingEngine(query, commands);
 
-    await engine.match([], ['PAY-1']);
+    await engine.match([]);
 
     expect(outcome).toEqual({
       reference: 'PAY-1',
