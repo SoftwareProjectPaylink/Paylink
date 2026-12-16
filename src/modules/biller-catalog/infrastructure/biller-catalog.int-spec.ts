@@ -71,10 +71,34 @@ describe('Biller Catalog API & Postgres CatalogQuery (PostgreSQL)', () => {
     const customerList = await request('GET', '/billers', 200, customerId);
 
     const expected = [
-      { code: 'ELECTROCO', integrationStyle: 'REST', billType: 'ELECTRICITY', field: 'meterNumber', requiresInquiry: true },
-      { code: 'AQUACO', integrationStyle: 'SOAP', billType: 'WATER', field: 'meterNumber', requiresInquiry: true },
-      { code: 'TOPUPNET', integrationStyle: 'ASYNC_CALLBACK', billType: 'MOBILE', field: 'phoneNumber', requiresInquiry: false },
-      { code: 'NETCO', integrationStyle: 'BATCH_CSV', billType: 'INTERNET', field: 'subscriberNumber', requiresInquiry: false },
+      {
+        code: 'ELECTROCO',
+        integrationStyle: 'REST',
+        billType: 'ELECTRICITY',
+        field: 'meterNumber',
+        requiresInquiry: true,
+      },
+      {
+        code: 'AQUACO',
+        integrationStyle: 'SOAP',
+        billType: 'WATER',
+        field: 'meterNumber',
+        requiresInquiry: true,
+      },
+      {
+        code: 'TOPUPNET',
+        integrationStyle: 'ASYNC_CALLBACK',
+        billType: 'MOBILE',
+        field: 'phoneNumber',
+        requiresInquiry: false,
+      },
+      {
+        code: 'NETCO',
+        integrationStyle: 'BATCH_CSV',
+        billType: 'INTERNET',
+        field: 'subscriberNumber',
+        requiresInquiry: false,
+      },
     ];
 
     for (const seed of expected) {
