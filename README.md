@@ -61,6 +61,7 @@ npm run start:dev
 - [Adapter pattern note (billers)](docs/patterns/adapter.md)
 - [Factory pattern note (billers)](docs/patterns/factory.md)
 - [Command pattern note (re-query)](docs/patterns/command.md)
+- [Biller Integration guide (modes, callbacks, hard cases 2, 6, 8)](docs/biller-integration.md)
 - [ElectroCo API v2 change report](docs/change-requests/electroco-v2-change-report.md)
 - [M2 agent confirmation flow and contracts](docs/payment-processing-agent-confirmation.md)
 - [M2 Unknown-payment retry worker](docs/payment-processing-retries.md)
