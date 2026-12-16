@@ -13,6 +13,7 @@ import { PaymentProcessingModule } from './modules/payment-processing/payment-pr
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { DOMAIN_EVENT_PUBLISHER } from './modules/payment-processing/domain/ports/domain-event-publisher.port';
 import { ObservingDomainEventPublisher } from './modules/notifications/application/observing-domain-event-publisher';
+import { ReconciliationModule } from './modules/reconciliation/reconciliation.module';
 
 const fakePaymentEnabled = process.env.PAYLINK_USE_FAKE_INTEGRATIONS === 'true';
 if (fakePaymentEnabled && !['development', 'test'].includes(process.env.NODE_ENV ?? '')) {
@@ -41,10 +42,11 @@ function paymentModules() {
     imports: [NotificationsModule, ...(realBillersEnabled ? [BillerIntegrationModule] : [])],
     providers,
   });
+  const reconciliationModule = ReconciliationModule.register({ imports: [paymentModule] });
   // Pass the SAME paymentModule object to both, so Nest builds the payment module only once.
   return realBillersEnabled
-    ? [paymentModule, BillerCallbacksModule.register({ imports: [paymentModule] })]
-    : [paymentModule];
+    ? [paymentModule, reconciliationModule, BillerCallbacksModule.register({ imports: [paymentModule] })]
+    : [paymentModule, reconciliationModule];
 }
 
 @Module({
