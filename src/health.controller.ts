@@ -17,10 +17,18 @@ export class HealthController {
     if (!this.db) {
       failed.push('database');
     } else {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
-        await this.db.query('SELECT 1');
+        await Promise.race([
+          this.db.query('SELECT 1'),
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(new Error('Database health timeout')), 1500);
+          }),
+        ]);
       } catch {
         failed.push('database');
+      } finally {
+        if (timeout) clearTimeout(timeout);
       }
     }
 

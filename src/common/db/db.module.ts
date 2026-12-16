@@ -1,4 +1,4 @@
-import { Global, Module } from '@nestjs/common';
+import { Global, Logger, Module } from '@nestjs/common';
 import { Pool } from 'pg';
 import { createPoolConfig } from './db.config';
 import { PG_POOL } from './db.tokens';
@@ -8,7 +8,16 @@ import { TransactionService } from './transaction.service';
 @Global()
 @Module({
   providers: [
-    { provide: PG_POOL, useFactory: () => new Pool(createPoolConfig()) },
+    {
+      provide: PG_POOL,
+      useFactory: () => {
+        const pool = new Pool(createPoolConfig());
+        pool.on('error', (error) => {
+          Logger.error('Unexpected PostgreSQL pool error', error.stack, DbModule.name);
+        });
+        return pool;
+      },
+    },
     TransactionService,
     PoolShutdown,
   ],
