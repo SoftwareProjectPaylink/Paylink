@@ -67,6 +67,11 @@ describe('Biller Catalog domain rules', () => {
       expect(() => parseInputRules('')).toThrow();
       expect(() => parseInputRules('not-json')).toThrow();
       expect(() => parseInputRules('[]')).toThrow();
+      expect(() => parseInputRules('[null]')).toThrow();
+      expect(() => parseInputRules('[{"name":"","required":true}]')).toThrow();
+      expect(() => parseInputRules('[{"name":"meter","required":"yes"}]')).toThrow();
+      expect(() => parseInputRules('[{"name":"meter"},{"name":"meter"}]')).toThrow();
+      expect(() => parseInputRules('[{"name":"meter","minLength":5,"maxLength":3}]')).toThrow();
     });
   });
 

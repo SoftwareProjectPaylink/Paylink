@@ -22,6 +22,16 @@ function payment(state: 'Completed' | 'Failed' | 'Unknown') {
 }
 
 describe('settlement reconciliation', () => {
+  it('rejects missing headers, non-decimal amounts and empty CSV files', () => {
+    expect(parseSettlementCsv('')).toEqual([]);
+    expect(() => parseSettlementCsv(
+      'biller_reference,paylink_reference,status\nEC-1,PAY-1,PAID',
+    )).toThrow(/biller_reference,paylink_reference,amount,status/);
+    expect(() => parseSettlementCsv(
+      'biller_reference,paylink_reference,amount,status\nEC-1,PAY-1,not-a-decimal,PAID',
+    )).toThrow(/Invalid argument/);
+  });
+
   it('parses settlement CSV amounts as Decimal', () => {
     const rows = parseSettlementCsv(
       'biller_reference,paylink_reference,amount,status\nEC-1,PAY-1,352.50,PAID',
