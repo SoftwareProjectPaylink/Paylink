@@ -22,12 +22,24 @@ function setup() {
 }
 
 describe('Accounts transaction wiring', () => {
+  it('rejects invalid login credentials generically and audits the attempt', async () => {
+    const { accounts, audit } = setup();
+    await expect(accounts.login('+201000000000', 'WrongPassword1!'))
+      .rejects.toMatchObject({ status: 401 });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'auth.login.failed', actor: 'anonymous' }),
+    );
+  });
   it('keeps account, wallet and both audits on one client', async () => {
     const { accounts, audit, client, query } = setup();
-    await accounts.register('Customer', '+201000000000');
+    await accounts.register('Customer', '+201000000000', 'TestPassword1!');
     expect(audit.record.mock.calls.map(([entry, db]) => [entry.action, db]))
       .toEqual([['account.register', client], ['wallet.create', client]]);
     expect(query).toHaveBeenLastCalledWith('COMMIT');
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('password_hash'),
+      expect.arrayContaining([expect.any(String)]),
+    );
   });
 
   it('rolls back on audit failure', async () => {

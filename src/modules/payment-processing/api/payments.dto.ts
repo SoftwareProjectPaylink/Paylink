@@ -7,10 +7,15 @@ function trim({ value }: { value: unknown }) {
 }
 
 class PaymentRequestFields {
+  @ApiPropertyOptional({ format: 'uuid', description: 'Required for billers with multiple active services' })
+  @IsOptional()
+  @IsUUID()
+  serviceId?: string;
+
   @ApiProperty({ example: 'ELECTROCO' })
-  @Transform(trim)
+  @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toUpperCase() : value)
   @IsString()
-  @Matches(/^[A-Z0-9_-]+$/i)
+  @Matches(/^[A-Z0-9_-]+$/)
   billerCode!: string;
 
   @ApiProperty({ example: 'METER-12345' })

@@ -12,6 +12,7 @@ interface ConfirmationRow {
   agent_account_id: string;
   customer_account_id: string;
   biller_code: string;
+  service_id: string | null;
   customer_reference: string;
   amount: string;
   idempotency_key: string;
@@ -28,6 +29,7 @@ function mapConfirmation(row: ConfirmationRow): AgentPaymentConfirmation {
     agentAccountId: row.agent_account_id,
     customerAccountId: row.customer_account_id,
     billerCode: row.biller_code,
+    serviceId: row.service_id ?? undefined,
     customerReference: row.customer_reference,
     amount: new Decimal(row.amount),
     idempotencyKey: row.idempotency_key,
@@ -47,8 +49,8 @@ export class PostgresAgentConfirmationStore implements AgentPaymentConfirmationS
     await this.pool.query(`
       INSERT INTO agent_payment_confirmations
         (id,agent_account_id,customer_account_id,biller_code,customer_reference,
-         amount,idempotency_key,code_salt,code_hash,expires_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+         amount,idempotency_key,code_salt,code_hash,expires_at,service_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7, $8,$9,$10,$11)`,
     [
       confirmation.id,
       confirmation.agentAccountId,
@@ -59,7 +61,7 @@ export class PostgresAgentConfirmationStore implements AgentPaymentConfirmationS
       confirmation.idempotencyKey,
       confirmation.codeSalt,
       confirmation.codeHash,
-      confirmation.expiresAt,
+      confirmation.expiresAt, confirmation.serviceId ?? null,
     ]);
   }
 

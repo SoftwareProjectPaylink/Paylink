@@ -14,7 +14,11 @@ export class PaymentQuery implements PaymentQueryPort {
     return this.store.findTransitionsByReference(reference);
   }
 
-  listUnknownPayments() {
-    return this.store.listUnknownPayments();
+  findLedgerEntries(reference: string) {
+    return this.store.findLedgerEntries(reference);
+  }
+
+  listUnknownPayments(scope?: { billerCode: string; date: string }) {
+    return this.store.listUnknownPayments(scope);
   }
 }

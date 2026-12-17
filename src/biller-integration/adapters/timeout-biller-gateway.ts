@@ -12,7 +12,8 @@ import { BillerGatewayPort } from '../ports/biller-gateway.port';
 export class TimeoutBillerGateway implements BillerGatewayPort {
   private readonly timeoutMs: number;
 
-  constructor(private readonly gateway: BillerGatewayPort, timeoutSeconds: number) {
+  constructor(private readonly gateway: BillerGatewayPort, timeoutSeconds: number,
+    private readonly configuredSeconds?: () => Promise<number>) {
     if (!Number.isSafeInteger(timeoutSeconds) || timeoutSeconds < 1 ||
         timeoutSeconds > Math.floor(2_147_483_647 / 1000)) {
       throw new Error('Biller timeout must be a positive whole number of seconds');
@@ -49,7 +50,11 @@ export class TimeoutBillerGateway implements BillerGatewayPort {
     );
   }
 
-  private withTimeout<T>(operation: (signal: AbortSignal) => Promise<T>, onTimeout: () => T): Promise<T> {
+  private async withTimeout<T>(operation: (signal: AbortSignal) => Promise<T>, onTimeout: () => T): Promise<T> {
+    const timeoutMs = this.configuredSeconds ? (await this.configuredSeconds()) * 1000 : this.timeoutMs;
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 2147483647) {
+      throw new Error('Invalid configured biller timeout');
+    }
     const controller = new AbortController();
     return new Promise<T>((resolve, reject) => {
       let settled = false;
@@ -62,7 +67,7 @@ export class TimeoutBillerGateway implements BillerGatewayPort {
       const timer = setTimeout(() => {
         controller.abort();
         finish(() => resolve(onTimeout()));
-      }, this.timeoutMs);
+      }, timeoutMs);
 
       try {
         operation(controller.signal).then(

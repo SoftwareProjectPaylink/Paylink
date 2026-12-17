@@ -23,7 +23,7 @@ describe('NotificationObserver', () => {
     };
   }
 
-  it('keeps payment completion successful when SMS fails and marks UNDELIVERED after three attempts', async () => {
+  it('keeps payment completion successful when SMS fails and marks UNDELIVERED after the initial attempt and three retries', async () => {
     let smsAttempts = 0;
     const sms = {
       sendSms: async () => {
@@ -40,13 +40,13 @@ describe('NotificationObserver', () => {
       },
       markSent: async () => undefined,
       markFailed: async (_id: string, retryCount: number) => {
-        records.push({ status: retryCount >= 3 ? 'UNDELIVERED' : 'FAILED', retryCount });
+        records.push({ status: retryCount >= 4 ? 'UNDELIVERED' : 'FAILED', retryCount });
       },
     };
     const observer = new NotificationObserver(repository as never, sms, email, push);
 
-    await expect(observer.handle(event('PaymentCompleted'))).resolves.toBeUndefined();
-    expect(smsAttempts).toBe(3);
+    await expect(observer.handle(event('PaymentCompleted'))).rejects.toThrow('delivery attempts exhausted');
+    expect(smsAttempts).toBe(4);
     expect(records.at(-1)?.status).toBe('UNDELIVERED');
   });
 

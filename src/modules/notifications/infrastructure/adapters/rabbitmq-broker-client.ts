@@ -1,12 +1,13 @@
+import { deserializePaymentEvent } from './payment-event-wire';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
-import amqp, { Channel, ChannelModel } from 'amqplib';
+import amqp, { ConfirmChannel, ChannelModel } from 'amqplib';
 import { PaymentDomainEvent } from '../../../payment-processing/domain/payment.types';
 import { PaymentEventBrokerClient } from '../../application/payment-event-broker-consumer';
 
 @Injectable()
 export class RabbitMqBrokerClient implements PaymentEventBrokerClient, OnModuleDestroy {
   private connection?: ChannelModel;
-  private channel?: Channel;
+  private channel?: ConfirmChannel;
 
   async publish(routingKey: string, event: PaymentDomainEvent): Promise<void> {
     const channel = await this.getChannel();
@@ -17,6 +18,7 @@ export class RabbitMqBrokerClient implements PaymentEventBrokerClient, OnModuleD
       Buffer.from(JSON.stringify(event)),
       { persistent: true, contentType: 'application/json', messageId: this.eventId(event) },
     );
+    await channel.waitForConfirms();
   }
 
   async subscribe(
@@ -37,7 +39,8 @@ export class RabbitMqBrokerClient implements PaymentEventBrokerClient, OnModuleD
     await channel.consume(`notifications.${routingKey}`, async (message) => {
       if (!message) return;
       try {
-        const event = JSON.parse(message.content.toString()) as PaymentDomainEvent;
+        const event = deserializePaymentEvent(JSON.parse(message.content.toString()));
+        if (event.type !== routingKey) throw new Error('Payment event routing key mismatch');
         await handler(event);
         channel.ack(message);
       } catch {
@@ -57,6 +60,7 @@ export class RabbitMqBrokerClient implements PaymentEventBrokerClient, OnModuleD
       Buffer.from(JSON.stringify(event)),
       { persistent: true, contentType: 'application/json', messageId: this.eventId(event) },
     );
+    await channel.waitForConfirms();
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -64,7 +68,7 @@ export class RabbitMqBrokerClient implements PaymentEventBrokerClient, OnModuleD
     await this.connection?.close();
   }
 
-  private async getChannel(): Promise<Channel> {
+  private async getChannel(): Promise<ConfirmChannel> {
     if (this.channel) return this.channel;
     if (process.env.PAYLINK_USE_BROKER !== 'true') {
       throw new Error('RabbitMQ broker is disabled');
@@ -80,7 +84,7 @@ export class RabbitMqBrokerClient implements PaymentEventBrokerClient, OnModuleD
       }
     }
     if (!this.connection) throw new Error('RabbitMQ connection unavailable');
-    this.channel = await this.connection.createChannel();
+    this.channel = await this.connection.createConfirmChannel();
     await this.channel.prefetch(10);
     return this.channel;
   }

@@ -49,7 +49,7 @@ export class HealthController {
     }
 
     return {
-      status: 'ok',
+      status: 'UP',
       service: 'paylink',
       dbConfigured: Boolean(process.env.DATABASE_URL),
       checks: {
@@ -61,14 +61,7 @@ export class HealthController {
 
   private async checkRabbitMq(): Promise<void> {
     const url = process.env.RABBITMQ_URL ?? 'amqp://guest:guest@rabbitmq:5672';
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    const connection = await Promise.race([
-      amqp.connect(url),
-      new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(new Error('RabbitMQ health timeout')), 1500);
-      }),
-    ]);
-    if (timeout) clearTimeout(timeout);
+    const connection = await amqp.connect(url, { timeout: 1500 });
     await connection.close();
   }
 }

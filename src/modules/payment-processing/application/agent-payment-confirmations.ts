@@ -23,6 +23,7 @@ export interface StartAgentPaymentConfirmation {
   agentAccountId: string;
   customerAccountId: string;
   billerCode: string;
+  serviceId?: string;
   customerReference: string;
   amount: Decimal;
   idempotencyKey: string;
@@ -134,7 +135,7 @@ export class AgentPaymentConfirmations {
     if (!request.agentAccountId.trim() || !request.customerAccountId.trim() ||
         !request.billerCode.trim() || !request.customerReference.trim() ||
         !request.idempotencyKey.trim() || !request.amount.isFinite() ||
-        !request.amount.isPositive() || request.amount.decimalPlaces() > 2) {
+        !request.amount.gt(0) || request.amount.decimalPlaces() > 2) {
       throw new ConflictException('Invalid agent confirmation request');
     }
   }
@@ -144,7 +145,7 @@ export class AgentPaymentConfirmations {
     request: ConsumeAgentPaymentConfirmation,
   ) {
     return confirmation.customerAccountId === request.customerAccountId &&
-      confirmation.billerCode === request.billerCode &&
+      confirmation.serviceId === request.serviceId && confirmation.billerCode === request.billerCode &&
       confirmation.customerReference === request.customerReference &&
       confirmation.idempotencyKey === request.idempotencyKey &&
       confirmation.amount.eq(request.amount);

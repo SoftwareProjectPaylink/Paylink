@@ -8,6 +8,7 @@ export interface PaymentRecord {
   agentWalletId?: string;
   idempotencyKey: string;
   billerCode: string;
+  serviceId?: string;
   customerReference: string;
   amount: Decimal;
   fee: Decimal;
@@ -24,6 +25,7 @@ export interface CreatePayment {
   agentWalletId?: string;
   idempotencyKey: string;
   billerCode: string;
+  serviceId?: string;
   customerReference: string;
   amount: Decimal;
   fee: Decimal;

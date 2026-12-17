@@ -30,9 +30,9 @@ describe('FeeCalculator through the P2 port (PostgreSQL)', () => {
   it.each([
     ['ELECTROCO', '100', '2.50', 'FIXED'],
     ['AQUACO', '350', '2.50', 'FIXED'],
-    ['TOUPNET', '10', '1.00', 'PERCENTAGE'],
-    ['TOUPNET', '200', '3.00', 'PERCENTAGE'],
-    ['TOUPNET', '67', '1.01', 'PERCENTAGE'],
+    ['TOPUPNET', '10', '1.00', 'PERCENTAGE'],
+    ['TOPUPNET', '200', '3.00', 'PERCENTAGE'],
+    ['TOPUPNET', '67', '1.01', 'PERCENTAGE'],
     ['NETCO', '200', '2.00', 'TIERED'],
     ['NETCO', '200.01', '4.00', 'TIERED'],
   ])('%s %s gives %s using %s', async (code, amount, expected, ruleApplied) => {
@@ -92,16 +92,16 @@ describe('FeeCalculator through the P2 port (PostgreSQL)', () => {
   });
 
   it('rejects invalid commission settings and commission inputs', async () => {
-    await expect(calculate('TOUPNET', 'Infinity')).rejects.toThrow();
+    await expect(calculate('TOPUPNET', 'Infinity')).rejects.toThrow();
     await expect(calculator.commissionFor(new Decimal('-1'), 'agent-wallet')).rejects.toThrow();
     try {
       await db.query("UPDATE app_settings SET value='1.01' WHERE key='commission_rate'");
-      await expect(calculate('TOUPNET', '100')).rejects.toThrow();
+      await expect(calculate('TOPUPNET', '100')).rejects.toThrow();
       await db.query("UPDATE app_settings SET value='invalid' WHERE key='commission_rate'");
-      await expect(calculate('TOUPNET', '100')).rejects.toThrow();
+      await expect(calculate('TOPUPNET', '100')).rejects.toThrow();
     } finally {
       await db.query("UPDATE app_settings SET value='0.40' WHERE key='commission_rate'");
-      await calculate('TOUPNET', '100');
+      await calculate('TOPUPNET', '100');
     }
   });
 });

@@ -67,11 +67,11 @@ describe('PostgresNotificationRepository', () => {
       retryCount: 0,
       message: 'تعذر إرسال الرسالة.',
     });
-    await repository.markFailed(record.id, 3);
+    await repository.markFailed(record.id, 4);
     const result = await db.query(
       `SELECT status,retry_count FROM notifications WHERE id = $1`,
       [record.id],
     );
-    expect(result.rows[0]).toEqual({ status: 'UNDELIVERED', retry_count: 3 });
+    expect(result.rows[0]).toEqual({ status: 'UNDELIVERED', retry_count: 4 });
   });
 });

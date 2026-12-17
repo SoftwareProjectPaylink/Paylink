@@ -15,7 +15,7 @@ describe('HealthController', () => {
     delete process.env.RABBITMQ_URL;
   });
 
-  it('returns status ok when PostgreSQL is reachable', async () => {
+  it('returns status UP when PostgreSQL is reachable', async () => {
     process.env.PAYLINK_USE_BROKER = 'false';
     const db = { query: jest.fn().mockResolvedValue({ rows: [{ result: 1 }], rowCount: 1 }) } as unknown as Pool;
     const controller = new HealthController(db);
@@ -25,7 +25,7 @@ describe('HealthController', () => {
     ).mockResolvedValue();
 
     expect(await controller.check()).toEqual(
-      expect.objectContaining({ status: 'ok', checks: { database: 'ok' } }),
+      expect.objectContaining({ status: 'UP', checks: { database: 'ok' } }),
     );
     expect(db.query).toHaveBeenCalledWith('SELECT 1');
     expect(rabbitCheck).not.toHaveBeenCalled();
@@ -105,7 +105,7 @@ describe('HealthController', () => {
     ).mockResolvedValue();
 
     await expect(controller.check()).resolves.toMatchObject({
-      status: 'ok',
+      status: 'UP',
       checks: { database: 'ok' },
     });
     expect(rabbitCheck).not.toHaveBeenCalled();

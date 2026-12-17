@@ -16,7 +16,7 @@ export interface RefundRequestRecord {
 }
 
 export interface RefundRequestStorePort {
-  find(paymentReference: string): Promise<RefundRequestRecord | undefined>;
+  find(paymentReference: string, transaction?: Queryable): Promise<RefundRequestRecord | undefined>;
   create(paymentReference: string, requestedBy: string, reason: string): Promise<RefundRequestRecord>;
   approve(
     paymentReference: string,

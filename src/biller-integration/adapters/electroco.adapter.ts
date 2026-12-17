@@ -88,7 +88,10 @@ export class ElectrocoAdapter implements BillerGatewayPort {
             );
 
             if (response.status === 200) {
-                const body = (await response.json()) as { txnId?: string };
+                const body = (await response.json()) as { status?: unknown; txnId?: unknown };
+                if (body?.status !== 'PAID' || typeof body.txnId !== 'string' || !body.txnId.trim()) {
+                    return this.unknownResult();
+                }
                 return {
                     outcome: BillerPaymentOutcome.COMPLETED,
                     billerTransactionId: body.txnId,

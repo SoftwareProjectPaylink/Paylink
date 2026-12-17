@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import Decimal from 'decimal.js';
 import type { Pool } from 'pg';
 import { PG_POOL } from '../../../../common/db/db.tokens';
@@ -17,7 +17,7 @@ interface CatalogQueryRow {
 export class PostgresCatalogQueryAdapter implements CatalogQuery {
   constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
 
-  async getService(billerCode: string): Promise<CatalogService | undefined> {
+  async getService(billerCode: string, serviceId?: string): Promise<CatalogService | undefined> {
     const normalized = billerCode.trim().toUpperCase();
     if (!normalized) return undefined;
 
@@ -25,16 +25,19 @@ export class PostgresCatalogQueryAdapter implements CatalogQuery {
       `SELECT b.is_active AS biller_active,
               s.is_active AS service_active,
               s.requires_inquiry,
-              s.min_amount,
-              s.max_amount
+              GREATEST(s.min_amount,(SELECT value::numeric FROM app_settings WHERE key='single_payment_min')) AS min_amount,
+              LEAST(s.max_amount,(SELECT value::numeric FROM app_settings WHERE key='single_payment_max')) AS max_amount
        FROM billers b
        JOIN services s ON s.biller_id = b.id
-       WHERE UPPER(b.code) = $1
+       WHERE UPPER(b.code) = $1 AND ($2::uuid IS NULL OR s.id=$2)
        ORDER BY s.is_active DESC, s.name ASC
-       LIMIT 1`,
-      [normalized],
+       LIMIT 2`,
+      [normalized, serviceId ?? null],
     );
 
+    if (!serviceId && rows.length > 1 && rows[1].service_active) {
+      throw new BadRequestException('Choose a service for this biller');
+    }
     const row = rows[0] as CatalogQueryRow | undefined;
     if (!row) return undefined;
 

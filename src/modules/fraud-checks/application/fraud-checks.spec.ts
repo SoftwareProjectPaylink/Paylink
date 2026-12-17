@@ -55,6 +55,18 @@ describe('FraudChecks', () => {
     expect(blocks.block).not.toHaveBeenCalled();
   });
 
+  it('allows the fifth prior attempt and blocks from the sixth', async () => {
+    history.recentAttemptCount.mockResolvedValueOnce(4);
+    await expect(fraud.check('account-1', new Decimal('25.00'), at)).resolves.toEqual({
+      passed: true,
+    });
+    history.recentAttemptCount.mockResolvedValueOnce(5);
+    await expect(fraud.check('account-1', new Decimal('25.00'), at)).resolves.toEqual({
+      passed: false,
+      reason: 'Payment velocity limit exceeded',
+    });
+  });
+
   it('blocks only after more than the configured number of recent attempts', async () => {
     history.recentAttemptCount.mockResolvedValue(6);
 

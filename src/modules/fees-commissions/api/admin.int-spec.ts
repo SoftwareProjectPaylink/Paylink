@@ -82,10 +82,10 @@ describe('Admin configuration and agent commission (PostgreSQL)', () => {
   });
 
   it('creates and edits a promotion with immediate effects and rejects a duplicate biller', async () => {
-    const body = { billerCode: 'TOUPNET', startsAt: '2020-01-01T00:00:00Z',
+    const body = { billerCode: 'TOPUPNET', startsAt: '2020-01-01T00:00:00Z',
       endsAt: '2020-01-02T00:00:00Z', active: true, reason: 'Mobile campaign' };
     const promotion = await request('POST', '/admin/promotions', 201, admin, body);
-    const mobile = () => fees.calculate({ billerCode: 'TOUPNET', amount: new Decimal('200'), at });
+    const mobile = () => fees.calculate({ billerCode: 'TOPUPNET', amount: new Decimal('200'), at });
     try {
       expect((await mobile()).fee.toFixed(2)).toBe('0.00');
       await request('POST', '/admin/promotions', 409, admin, body);

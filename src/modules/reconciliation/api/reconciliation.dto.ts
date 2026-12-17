@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { IsBoolean, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 
 export class RunReconciliationDto {
   @ApiProperty({ example: 'ELECTROCO' })
@@ -22,5 +22,10 @@ export class RunReconciliationDto {
   @IsOptional()
   @IsString()
   csvContent?: string;
+
+  @ApiPropertyOptional({ description: 'Confirm the file contains all settlements for this biller and Cairo business date' })
+  @IsOptional()
+  @IsBoolean()
+  complete?: boolean;
 
 }

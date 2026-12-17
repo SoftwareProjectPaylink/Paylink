@@ -24,6 +24,7 @@ export interface AgentPaymentConfirmation {
   agentAccountId: string;
   customerAccountId: string;
   billerCode: string;
+  serviceId?: string;
   customerReference: string;
   amount: Decimal;
   idempotencyKey: string;

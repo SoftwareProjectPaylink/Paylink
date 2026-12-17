@@ -4,6 +4,8 @@ import { BILLER_RESULT_LISTENER } from '../ports/biller-result-listener.port';
 import { PaymentOutcomeBillerResultListener } from './payment-outcome.listener';
 import { TopupnetCallbackController } from './topupnet-callback.controller';
 import { TopupnetCallbackHandler } from './topupnet-callback.handler';
+import { PostgresTopupnetCallbackStore } from './postgres-topupnet-callback-store';
+import { TOPUPNET_CALLBACK_STORE } from './topupnet-callback-store.port';
 
 // The TopUpNet callback endpoint and what it does with a result.
 //
@@ -23,6 +25,8 @@ export class BillerCallbacksModule {
             controllers: [TopupnetCallbackController],
             providers: [
                 TopupnetCallbackHandler,
+                PostgresTopupnetCallbackStore,
+                { provide: TOPUPNET_CALLBACK_STORE, useExisting: PostgresTopupnetCallbackStore },
                 { provide: BILLER_RESULT_LISTENER, useClass: PaymentOutcomeBillerResultListener },
             ],
         };

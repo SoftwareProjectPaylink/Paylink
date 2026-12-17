@@ -11,7 +11,7 @@ export interface CatalogService {
 }
 
 export interface CatalogQueryPort {
-  getService(billerCode: string): Promise<CatalogService | undefined>;
+  getService(billerCode: string, serviceId?: string): Promise<CatalogService | undefined>;
 }
 
 export interface WalletAccessPort {

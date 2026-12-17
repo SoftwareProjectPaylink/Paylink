@@ -39,12 +39,13 @@ export class PostgresRefundRequestStore implements RefundRequestStorePort {
     private readonly transactions: TransactionService,
   ) {}
 
-  async find(paymentReference: string): Promise<RefundRequestRecord | undefined> {
-    const { rows } = await this.pool.query<RefundRequestRow>(
-      'SELECT * FROM payment_refund_requests WHERE payment_reference=$1',
+  async find(paymentReference: string, transaction?: Queryable): Promise<RefundRequestRecord | undefined> {
+    const db = transaction ?? this.pool;
+    const { rows } = await db.query(
+      'SELECT * FROM payment_refund_requests WHERE payment_reference=$1' + (transaction ? ' FOR UPDATE' : ''),
       [paymentReference],
     );
-    return rows[0] ? mapRequest(rows[0]) : undefined;
+    return rows[0] ? mapRequest(rows[0] as RefundRequestRow) : undefined;
   }
 
   async create(paymentReference: string, requestedBy: string, reason: string): Promise<RefundRequestRecord> {

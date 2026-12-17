@@ -485,7 +485,7 @@ describe('M1 Migrations', () => {
       expect(rules).toEqual({
         ELECTROCO: 'FIXED',
         AQUACO: 'FIXED',
-        TOUPNET: 'PERCENTAGE',
+        TOPUPNET: 'PERCENTAGE',
         NETCO: 'TIERED',
         PROMOBILLER: 'FIXED',
       });
@@ -501,7 +501,7 @@ describe('M1 Migrations', () => {
 
       const mobile = (
         await pool.query(
-          "SELECT params->>'rate' AS rate, params->>'min' AS min FROM fee_rules WHERE biller_code = 'TOUPNET'",
+          "SELECT params->>'rate' AS rate, params->>'min' AS min FROM fee_rules WHERE biller_code = 'TOPUPNET'",
         )
       ).rows[0];
       expect(mobile.rate).toBe('0.015');
@@ -530,6 +530,9 @@ describe('M1 Migrations', () => {
         commission_rate: '0.40',
         biller_timeout_seconds: '10',
         agent_commission_percent: '40',
+        velocity_max_payments: '5',
+        velocity_window_seconds: '60',
+        velocity_block_minutes: '10',
       });
     });
 
