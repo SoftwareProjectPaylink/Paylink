@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { BillerPaymentOutcome } from '../../../biller-integration/models/biller.models';
 import { BILLER_GATEWAY, BillerGatewayPort } from '../../../biller-integration/ports/biller-gateway.port';
+import { RequeryPaymentStatusCommand } from '../../../biller-integration/commands';
 import {
   UNKNOWN_PAYMENT_RETRY_POLICY,
   UNKNOWN_PAYMENT_RETRY_QUEUE,
@@ -43,10 +44,14 @@ export class UnknownPaymentRetryWorker implements OnModuleInit, OnModuleDestroy 
     for (const claim of claims) {
       let result;
       try {
-        result = await this.billers.checkStatus({
-          billerCode: claim.payment.billerCode,
-          paymentReference: claim.payment.reference,
-        });
+        // Command pattern (M3): the question "what happened to this payment?"
+        // is an object; the worker only decides WHEN to run it.
+        const command = new RequeryPaymentStatusCommand(
+          this.billers,
+          claim.payment.billerCode,
+          claim.payment.reference,
+        );
+        result = await command.execute();
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         const stack = error instanceof Error ? error.stack : undefined;
