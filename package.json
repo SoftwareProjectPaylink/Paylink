@@ -10,7 +10,7 @@
     "test": "jest",
     "test:unit": "jest --runInBand",
     "test:integration": "npm run test:int --",
-    "test:cov": "jest --config test/jest-coverage.cjs --runInBand",
+    "test:cov": "jest --config test/jest-coverage.cjs",
     "test:load": "node load/run.cjs",
     "test:load:check": "node load/run.cjs --check-ledger",
     "test:int": "jest --config test/jest-int.json --runInBand",
@@ -26,6 +26,8 @@
     "@nestjs/core": "^10.4.15",
     "@nestjs/platform-express": "^10.4.15",
     "@nestjs/swagger": "^8.1.0",
+    "@types/amqplib": "^0.10.7",
+    "amqplib": "^0.10.9",
     "class-transformer": "0.5.1",
     "class-validator": "0.14.2",
     "decimal.js": "^10.6.0",
@@ -59,10 +61,20 @@
       "^.+\\.ts$": "ts-jest"
     },
     "collectCoverageFrom": [
-      "**/*.ts",
+      "modules/**/{domain,application}/**/*.ts",
+      "!**/*.spec.ts",
+      "!**/*.int-spec.ts",
+      "!**/*.module.ts",
+      "!**/api/**",
+      "!**/infrastructure/**",
       "!main.ts"
     ],
     "coverageDirectory": "../coverage",
+    "coverageThreshold": {
+      "global": {
+        "lines": 70
+      }
+    },
     "testEnvironment": "node"
   }
 }

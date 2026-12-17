@@ -56,6 +56,12 @@ class PaymentStoreFake implements PaymentStorePort {
     return this.records.get(reference);
   }
 
+  async listUnknownPayments() {
+    return [...this.records.values()]
+      .filter(payment => payment.state === 'Unknown')
+      .map(payment => ({ reference: payment.reference, amount: payment.total }));
+  }
+
   async findTransitionsByReference(reference: string) {
     return this.history.get(reference) ?? [];
   }

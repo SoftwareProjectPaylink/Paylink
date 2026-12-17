@@ -36,6 +36,10 @@ jobs:
         run: npm run lint
       - name: Build
         run: npm run build
+      - name: Run unit tests
+        run: npm test -- --runInBand
+      - name: Run unit tests with coverage
+        run: npm run test:cov
       - name: Provision connections for the 100-way concurrency test
         env:
           POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
@@ -49,8 +53,8 @@ jobs:
             sleep 1
           done
           exit 1
-      - name: Run migrations and all tests with coverage
-        run: npm run test:cov
+      - name: Run integration tests
+        run: npm run test:int
       - name: Print M1 coverage in the job summary
         if: always()
         run: node test/coverage-summary.cjs
@@ -79,3 +83,22 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose down -v
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.DEPLOY_RUNNER || 'ubuntu-latest' }}
+    needs: docker
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy stack locally
+        run: docker compose up -d --build
+      - name: Wait for application health
+        run: |
+          for i in $(seq 1 60); do
+            if curl --fail --silent --show-error http://localhost:3000/health; then
+              exit 0
+            fi
+            sleep 3
+          done
+          docker compose logs
+          exit 1

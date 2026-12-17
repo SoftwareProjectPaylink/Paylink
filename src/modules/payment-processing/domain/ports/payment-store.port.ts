@@ -1,6 +1,7 @@
 import { CreatePayment, PaymentRecord } from '../payment.types';
 import { PaymentEvent, PaymentState } from '../payment-state';
 import type { Queryable } from '../../../../common/db/queryable';
+import Decimal from 'decimal.js';
 
 export const PAYMENT_STORE_PORT = Symbol('PAYMENT_STORE_PORT');
 
@@ -10,6 +11,11 @@ export interface PaymentTransitionRecord {
   event: string;
   reason?: string;
   occurredAt: Date;
+}
+
+export interface UnknownPaymentSummary {
+  reference: string;
+  amount: Decimal;
 }
 
 export interface UnknownPaymentRetrySchedule {
@@ -26,6 +32,7 @@ export interface PaymentStorePort {
   findByIdempotencyKey(accountId: string, key: string): Promise<PaymentRecord | undefined>;
   createOrGet(input: CreatePayment): Promise<{ payment: PaymentRecord; created: boolean }>;
   findByReference(reference: string): Promise<PaymentRecord | undefined>;
+  listUnknownPayments(): Promise<UnknownPaymentSummary[]>;
   findTransitionsByReference(reference: string): Promise<PaymentTransitionRecord[]>;
   transition(
     reference: string,
