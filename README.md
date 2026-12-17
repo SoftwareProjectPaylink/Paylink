@@ -5,16 +5,21 @@ Bill-payment and wallet backend (Year Work Project).
  
 ## Run (needs only Docker)
 ```bash
-git clone <repo-url> && cd paylink
-cp .env.example .env
-docker compose up --build
+git clone https://github.com/SoftwareProjectPaylink/Paylink.git
+cd Paylink && docker compose up --build
 ```
 Then open http://localhost:3000/health (expect `{"status":"ok",...}`) and http://localhost:3000/docs (OpenAPI).
+Copy `.env.example` to `.env` only if you also want to run the application locally with npm.
 
 Compose enables M2 payment routes with development-only fake integrations. The fake
 biller returns the configured amount and outcome, and fake events are logged rather
 than delivered to notification providers. These fakes must not be used for production
 payments.
+
+Compose also starts RabbitMQ. Set `PAYLINK_USE_BROKER=true` in the app environment to
+publish payment events to RabbitMQ; the in-process publisher remains the default for
+unit tests and local `.env.example` settings. The app waits for PostgreSQL and RabbitMQ
+health before startup.
 
 Agent payments use a separate confirmation-code request before `POST /payments`.
 The development notification fake does not deliver codes; see the [M2 agent
@@ -53,6 +58,10 @@ npm test
 npm run start:dev
 ```
 
+## CI/CD
+
+GitHub Actions runs lint, build, unit coverage with a 70% threshold, and integration tests against its own PostgreSQL service on pushes and pull requests. On pushes to `main`, the deploy job builds and starts the Compose stack on its runner, waits for the application, and checks `/health`, failing if the check does not return HTTP 200. It runs on `ubuntu-latest` unless the repository variable `DEPLOY_RUNNER` selects a self-hosted runner. This verifies the stack; it is not a persistent server deployment. The Compose stack runs with the RabbitMQ broker enabled, while `.env.example` keeps it disabled for local runs.
+
 ## Architecture and project evidence
 
 - [Architecture Decision Records](docs/adr/README.md)
@@ -85,6 +94,29 @@ application DATABASE_URL and checks the connected database name before each
 reset. Leave TEST_DATABASE_URL unset for the Docker setup. Only set it to
 use another disposable local database named paylink_test. Never point it at
 data you need to keep. Do not run multiple test processes against one database.
+
+## Rollback
+
+Redeploy the previous known-good commit or image tag with Docker Compose:
+
+```sh
+git checkout <previous-commit>
+docker compose up -d --build
+```
+
+For the previous container image tag, use the image/tag recorded by the deployment
+job in the Compose configuration or deployment environment, then rerun
+`docker compose up -d --build`.
+
+If the deployed migrations introduce an incompatible schema, roll the database
+back with the repository's real migration command:
+
+```sh
+npm run migrate:down
+```
+
+Run one migration rollback at a time and verify `/health` after each step. Do not
+run `migrate:down` unless the corresponding migration is safe to reverse.
 
 ## Workflow and branch protection
 - All work is done on a branch and merged into `main` through a pull request.

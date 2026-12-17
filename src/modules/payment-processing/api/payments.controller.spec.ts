@@ -65,6 +65,7 @@ describe('PaymentsController agent confirmation flow', () => {
     const query: PaymentQueryPort = {
       findByReference: jest.fn(),
       findHistory: jest.fn(),
+      listUnknownPayments: jest.fn().mockResolvedValue([]),
     };
     const wallets: WalletAccessPort = {
       getCustomerWalletId: jest.fn().mockResolvedValue('wallet-customer'),

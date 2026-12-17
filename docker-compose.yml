@@ -1,6 +1,21 @@
 services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   db:
     image: postgres:16-alpine
+    command: ["postgres", "-c", "max_connections=300"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-paylink}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-paylink_dev}
@@ -20,7 +35,7 @@ services:
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       PORT: 3000
-      PAYLINK_USE_FAKE_INTEGRATIONS: ${PAYLINK_USE_FAKE_INTEGRATIONS:-false}
+      PAYLINK_USE_FAKE_INTEGRATIONS: ${PAYLINK_USE_FAKE_INTEGRATIONS:-true}
       DATABASE_URL: postgresql://${POSTGRES_USER:-paylink}:${POSTGRES_PASSWORD:-paylink_dev}@db:5432/${POSTGRES_DB:-paylink}
       PAYLINK_FAKE_WALLET_MAP: ${PAYLINK_FAKE_WALLET_MAP:-}
       PAYLINK_SINGLE_PAYMENT_MIN: ${PAYLINK_SINGLE_PAYMENT_MIN:-5.00}
@@ -40,8 +55,10 @@ services:
       PAYLINK_UNKNOWN_PAYMENT_RETRY_POLL_SECONDS: ${PAYLINK_UNKNOWN_PAYMENT_RETRY_POLL_SECONDS:-5}
       PAYLINK_UNKNOWN_PAYMENT_RETRY_LEASE_SECONDS: ${PAYLINK_UNKNOWN_PAYMENT_RETRY_LEASE_SECONDS:-30}
       PAYLINK_UNKNOWN_PAYMENT_RETRY_BATCH_SIZE: ${PAYLINK_UNKNOWN_PAYMENT_RETRY_BATCH_SIZE:-10}
+      PAYLINK_USE_BROKER: true
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
       # Real biller adapters instead of the fake gateway (needs PAYLINK_USE_FAKE_INTEGRATIONS=true for now).
-      PAYLINK_USE_REAL_BILLERS: ${PAYLINK_USE_REAL_BILLERS:-false}
+      PAYLINK_USE_REAL_BILLERS: true
       # These addresses are fixed on purpose (not ${...}): a copied .env has localhost values
       # that would break them inside Docker. They are the compose service names.
       ELECTROCO_URL: http://mock-electroco:4001
@@ -56,6 +73,8 @@ services:
       - "3000:3000"
     depends_on:
       db:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
       mock-electroco:
         condition: service_healthy
