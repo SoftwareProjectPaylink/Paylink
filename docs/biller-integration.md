@@ -23,14 +23,31 @@ See the pattern notes: [Adapter](patterns/adapter.md), [Factory](patterns/factor
 
 ## Running it
 
-| Mode | How | What happens |
-|---|---|---|
-| Fake billers (compose default) | `docker compose up --build` | `PAYLINK_USE_REAL_BILLERS=false`: Payment Processing uses its fake biller. The mock billers still start and must be healthy. |
-| Real adapters against the mocks | set `PAYLINK_USE_REAL_BILLERS=true` in `.env`, and keep `PAYLINK_USE_FAKE_INTEGRATIONS=true` | The adapters call the mocks `mock-electroco` (4001), `mock-aquaco` (4002) and `mock-topupnet` (4003). The other modules still need their fakes, so fake mode must stay on (development and test only). |
+`docker compose up --build` starts the database, RabbitMQ, the app and the three mock billers. In
+`docker-compose.yml` the app runs with `PAYLINK_USE_FAKE_INTEGRATIONS=true` and `PAYLINK_USE_REAL_BILLERS=true`:
+payments go through the real adapters to the mocks `mock-electroco` (4001), `mock-aquaco` (4002) and
+`mock-topupnet` (4003). The app waits until all three mocks are healthy.
 
-`.env.example` has `PAYLINK_USE_REAL_BILLERS=true` while the compose default is `false`, so a copied `.env` switches to
-real adapters. Inside compose the biller URLs are fixed to the service names; `.env` URLs (`localhost:4001` to `4003`)
-are for running the app outside Docker.
+| Setting | Value in compose | Meaning |
+|---|---|---|
+| `PAYLINK_USE_REAL_BILLERS` | `true` (fixed in `docker-compose.yml`) | Use the real adapters. Set it to `false` there to go back to the fake biller gateway. |
+| `PAYLINK_USE_FAKE_INTEGRATIONS` | `true` (default) | Must stay `true` while real billers are on: the other modules still use their fakes. Allowed in development and test only. |
+| `ELECTROCO_URL`, `AQUACO_URL`, `TOPUPNET_URL`, `TOPUPNET_CALLBACK_URL` | service names (`mock-electroco:4001`, ..., `app:3000`) | Fixed in compose. The `localhost` URLs in `.env.example` are for running the app outside Docker. |
+
+Because `PAYLINK_USE_REAL_BILLERS` is fixed in `docker-compose.yml`, a value in `.env` does not change it inside Docker.
+
+## Demo data
+
+The billers `ELECTROCO`, `AQUACO` and `TOPUPNET` are in the catalog from migration `010_seed_biller_catalog.sql`, all active.
+The mocks only know these customers:
+
+| Biller | `customerReference` | Bill |
+|---|---|---|
+| ElectroCo (meter) | `1001`, `1002`, `1003` | 250.00, 120.50, 1200.00 |
+| AquaCo (account) | `2001`, `2002`, `2003` | 250.00, 120.50, 1200.00 |
+| TopUpNet (phone) | `01000000001`, `01000000002`, `01000000003` | no bill, the customer chooses the amount |
+
+Any other reference is "not found" at the biller.
 
 Each mock has `/health` and a `/_control` endpoint to make it fail or slow down on purpose. The contracts are in
 [integration/mock-contracts.md](integration/mock-contracts.md).
