@@ -67,7 +67,7 @@ export class VelocityRule implements FraudCheckRule {
     if (!Number.isInteger(recentAttempts) || recentAttempts < 0) {
       throw new Error('Invalid payment attempt count');
     }
-    if (recentAttempts > policy.maxPaymentsInWindow) {
+    if (recentAttempts >= policy.maxPaymentsInWindow) {
       const reason = 'Payment velocity limit exceeded';
       const blockedUntil = new Date(context.at.getTime() + policy.blockDurationMinutes * 60_000);
       await this.accountBlocks.block(context.accountId, reason, blockedUntil);

@@ -1,18 +1,19 @@
 import { ConflictException, Inject, Injectable } from '@nestjs/common';
-import type { Pool, PoolClient } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { PG_POOL } from '../../../common/db/db.tokens';
 import { TransactionService } from '../../../common/db/transaction.service';
 import { Queryable } from '../../../common/db/queryable';
 import { CreatePayment, PaymentRecord } from '../domain/payment.types';
 import { PaymentEvent, PaymentState, transitionPayment } from '../domain/payment-state';
 import { PaymentHistoryPort } from '../../fraud-checks/domain/ports/fraud-dependencies.port';
-import { PaymentStorePort, PaymentTransitionRecord } from '../domain/ports/payment-store.port';
+import { DailyPaymentLimitExceeded, PaymentStorePort, PaymentTransitionRecord } from '../domain/ports/payment-store.port';
 import {
   UnknownPaymentRetryClaim,
   UnknownPaymentRetryQueuePort,
 } from '../domain/ports/unknown-payment-retry.port';
 import Decimal from 'decimal.js';
 import { UnknownPaymentSummary } from '../domain/ports/payment-store.port';
+import { PaymentLedgerRecord } from '../domain/ports/payment-store.port';
 
 interface PaymentRow {
   reference: string;
@@ -21,6 +22,7 @@ interface PaymentRow {
   agent_wallet_id: string | null;
   idempotency_key: string;
   biller_code: string;
+  service_id: string | null;
   customer_reference: string;
   amount: string;
   fee: string;
@@ -52,6 +54,7 @@ function mapPayment(row: PaymentRow): PaymentRecord {
     agentWalletId: row.agent_wallet_id ?? undefined,
     idempotencyKey: row.idempotency_key,
     billerCode: row.biller_code,
+    serviceId: row.service_id ?? undefined,
     customerReference: row.customer_reference,
     amount: new Decimal(row.amount),
     fee: new Decimal(row.fee),
@@ -64,6 +67,12 @@ function mapPayment(row: PaymentRow): PaymentRecord {
 
 @Injectable()
 export class PostgresPaymentStore implements PaymentStorePort, PaymentHistoryPort, UnknownPaymentRetryQueuePort {
+  private coordination?: Pool;
+
+  async onModuleDestroy() {
+    await this.coordination?.end();
+  }
+
   constructor(
     @Inject(PG_POOL) private readonly pool: Pool,
     private readonly transactions: TransactionService,
@@ -71,10 +80,12 @@ export class PostgresPaymentStore implements PaymentStorePort, PaymentHistoryPor
 
   async withIdempotencyLock<T>(
     accountId: string,
-    key: string,
+    _key: string,
     operation: () => Promise<T>,
   ): Promise<T> {
-    const lockKey = JSON.stringify([accountId, key]);
+    // Serialize reservations across request keys on every application instance.
+    // Coordination has its own bounded pool so holding a lock cannot starve wallet writes.
+    const lockKey = 'paylink/account/' + accountId.toLowerCase();
     const client = await this.acquireIdempotencyLock(lockKey);
     try {
       const result = await operation();
@@ -105,8 +116,14 @@ export class PostgresPaymentStore implements PaymentStorePort, PaymentHistoryPor
   }
 
   private async acquireIdempotencyLock(lockKey: string): Promise<PoolClient> {
-    while (true) {
-      const client = await this.pool.connect();
+    if (!this.coordination) {
+      this.coordination = new Pool({ ...this.pool.options, password: this.pool.options.password,
+        max: Math.min(this.pool.options.max ?? 10, 10), connectionTimeoutMillis: 5000, allowExitOnIdle: true });
+      this.coordination.on('error', error => console.error('Payment coordination connection failed', error.message));
+    }
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      const client = await this.coordination.connect();
       try {
         const { rows } = await client.query<{ acquired: boolean }>(
           'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired',
@@ -120,6 +137,15 @@ export class PostgresPaymentStore implements PaymentStorePort, PaymentHistoryPor
       }
       await new Promise(resolve => setTimeout(resolve, 50));
     }
+    throw new ConflictException('Another payment is in progress. Retry with the same key.');
+  }
+
+  async listInterrupted(limit: number): Promise<PaymentRecord[]> {
+    const { rows } = await this.pool.query<PaymentRow>(`
+      SELECT * FROM payments WHERE state IN ('Initiated','FundsHeld','SentToBiller')
+        AND updated_at < clock_timestamp() - interval '1 minute'
+      ORDER BY updated_at,reference LIMIT $1`, [limit]);
+    return rows.map(mapPayment);
   }
 
   async findByIdempotencyKey(accountId: string, key: string): Promise<PaymentRecord | undefined> {
@@ -135,13 +161,13 @@ export class PostgresPaymentStore implements PaymentStorePort, PaymentHistoryPor
       const { rows } = await db.query(`
         INSERT INTO payments
           (idempotency_key,reference,account_id,wallet_id,agent_wallet_id,biller_code,
-           customer_reference,amount,fee,total,state)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'Initiated')
+           customer_reference,amount,fee,total,state,service_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'Initiated',$11)
         ON CONFLICT (account_id,idempotency_key) DO NOTHING
         RETURNING *`, [
         input.idempotencyKey, input.reference, input.accountId, input.walletId,
         input.agentWalletId ?? null, input.billerCode, input.customerReference,
-        input.amount.toFixed(2), input.fee.toFixed(2), input.total.toFixed(2),
+        input.amount.toFixed(2), input.fee.toFixed(2), input.total.toFixed(2), input.serviceId ?? null,
       ]);
       if (rows[0]) {
         await db.query(`INSERT INTO payment_transitions
@@ -156,20 +182,17 @@ export class PostgresPaymentStore implements PaymentStorePort, PaymentHistoryPor
     });
   }
 
-  async findByReference(reference: string): Promise<PaymentRecord | undefined> {
-    const { rows } = await this.pool.query<PaymentRow>(
-      'SELECT * FROM payments WHERE reference=$1',
-      [reference],
-    );
-    return rows[0] ? mapPayment(rows[0]) : undefined;
+  async findByReference(reference: string, transaction?: Queryable): Promise<PaymentRecord | undefined> {
+    return this.byReference(transaction ?? this.pool, reference, Boolean(transaction));
   }
 
-  async listUnknownPayments(): Promise<UnknownPaymentSummary[]> {
+  async listUnknownPayments(scope?: { billerCode: string; date: string }): Promise<UnknownPaymentSummary[]> {
     const { rows } = await this.pool.query<{ reference: string; total: string }>(
       `SELECT reference, total
        FROM payments
-       WHERE state='Unknown'
-       ORDER BY created_at ASC, reference ASC`,
+       WHERE state='Unknown' AND ($1::text IS NULL OR
+         (biller_code=$1 AND (created_at AT TIME ZONE 'Africa/Cairo')::date=$2::date))
+       ORDER BY created_at ASC, reference ASC`, [scope?.billerCode ?? null, scope?.date ?? null],
     );
     return rows.map(row => ({
       reference: row.reference,
@@ -188,6 +211,24 @@ export class PostgresPaymentStore implements PaymentStorePort, PaymentHistoryPor
       event: row.event,
       reason: row.reason ?? undefined,
       occurredAt: row.occurred_at,
+    }));
+  }
+
+  async findLedgerEntries(reference: string): Promise<PaymentLedgerRecord[]> {
+    const { rows } = await this.pool.query<{
+      wallet_id: string; bucket: 'AVAILABLE' | 'HELD'; entry_type: string;
+      amount: string; created_at: Date; reason: string;
+    }>(`
+      SELECT wallet_id,bucket,entry_type,amount,created_at,reason
+      FROM ledger_entries WHERE payment_ref=$1
+      ORDER BY created_at,id`, [reference]);
+    return rows.map(row => ({
+      walletId: row.wallet_id,
+      bucket: row.bucket,
+      entryType: row.entry_type,
+      amount: new Decimal(row.amount),
+      createdAt: row.created_at,
+      reason: row.reason,
     }));
   }
 
@@ -277,6 +318,21 @@ export class PostgresPaymentStore implements PaymentStorePort, PaymentHistoryPor
       if (!current) throw new ConflictException('Payment not found');
       if (current.state !== expectedState) throw new ConflictException('Payment state changed concurrently');
       const nextState = transitionPayment(current.state, event);
+      if (nextState === 'FundsHeld') {
+        // GuardedWallet already locked the payer account before creating the hold.
+        // Check again here, using the same transaction and the entire business day.
+        const limit = await db.query(`
+          SELECT ($2::numeric + COALESCE((
+            SELECT sum(total) FROM payments WHERE account_id=a.id
+              AND state IN ('FundsHeld','SentToBiller','Unknown','Completed')
+              AND (created_at AT TIME ZONE 'Africa/Cairo')::date =
+                  ($3::timestamptz AT TIME ZONE 'Africa/Cairo')::date
+          ),0) <= s.value::numeric) AS allowed
+          FROM accounts a JOIN app_settings s ON s.key='daily_limit_' || a.verification_level
+          WHERE a.id=$1`, [current.accountId, current.total.toFixed(2), current.createdAt]);
+        const result = limit.rows[0] as { allowed?: boolean } | undefined;
+        if (result?.allowed !== true) throw new DailyPaymentLimitExceeded();
+      }
       if (nextState === 'Unknown' && !retrySchedule) {
         throw new Error('Transitioning a payment to Unknown requires a retry schedule');
       }

@@ -35,6 +35,7 @@ services:
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       PORT: 3000
+      PAYLINK_JWT_SECRET: ${PAYLINK_JWT_SECRET:-development-jwt-secret-change-in-production}
       PAYLINK_USE_FAKE_INTEGRATIONS: ${PAYLINK_USE_FAKE_INTEGRATIONS:-true}
       DATABASE_URL: postgresql://${POSTGRES_USER:-paylink}:${POSTGRES_PASSWORD:-paylink_dev}@db:5432/${POSTGRES_DB:-paylink}
       PAYLINK_FAKE_WALLET_MAP: ${PAYLINK_FAKE_WALLET_MAP:-}
@@ -57,6 +58,10 @@ services:
       PAYLINK_UNKNOWN_PAYMENT_RETRY_BATCH_SIZE: ${PAYLINK_UNKNOWN_PAYMENT_RETRY_BATCH_SIZE:-10}
       PAYLINK_USE_BROKER: true
       RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
+      SMS_WEBHOOK_URL: ${SMS_WEBHOOK_URL:-}
+      PUSH_WEBHOOK_URL: ${PUSH_WEBHOOK_URL:-}
+      EMAIL_WEBHOOK_URL: ${EMAIL_WEBHOOK_URL:-}
+      NOTIFICATION_WEBHOOK_TOKEN: ${NOTIFICATION_WEBHOOK_TOKEN:-}
       # Real biller adapters instead of the fake gateway (needs PAYLINK_USE_FAKE_INTEGRATIONS=true for now).
       PAYLINK_USE_REAL_BILLERS: true
       # These addresses are fixed on purpose (not ${...}): a copied .env has localhost values

@@ -5,7 +5,7 @@ import {
 import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Accounts } from '../application/accounts';
 import { WalletReads } from '../infrastructure/wallet-reads';
-import { HistoryDto, ReasonDto, RegisterDto, TopUpDto } from './accounts.dto';
+import { CreateStaffDto, HistoryDto, LoginDto, ReasonDto, RegisterDto, TopUpDto } from './accounts.dto';
 import Decimal from 'decimal.js';
 import { DuplicateReferenceError, WalletBlockedError } from '../domain/ports';
 import { GuardedWallet } from '../infrastructure/guarded-wallet';
@@ -53,7 +53,29 @@ export class AccountsController {
   @Roles()
   @ApiOperation({ summary: 'Register a basic customer and create an empty wallet' })
   register(@Body() body: RegisterDto) {
-    return this.accounts.register(body.name, body.phone.replace(/^0/, '+20'));
+    return this.accounts.register(body.name, body.phone.replace(/^0/, '+20'), body.password);
+  }
+
+  @Post('auth/login')
+  @Roles()
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Authenticate by phone and password' })
+  login(@Body() body: LoginDto) {
+    return this.accounts.login(body.phone.replace(/^0/, '+20'), body.password);
+  }
+
+  @Post('accounts/staff')
+  @Roles('admin')
+  @actorHeader
+  @ApiOperation({ summary: 'Create an agent, support or admin account' })
+  createStaff(@Body() body: CreateStaffDto, @CurrentActor() actor: Actor) {
+    return this.accounts.createStaff(
+      body.name,
+      body.phone.replace(/^0/, '+20'),
+      body.password,
+      body.role,
+      actor.id,
+    );
   }
 
   @Get('accounts/:id')

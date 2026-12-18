@@ -11,6 +11,7 @@ export interface UnknownPaymentRetryClaim {
 }
 
 export interface UnknownPaymentRetryQueuePort {
+  listInterrupted?(limit: number): Promise<PaymentRecord[]>;
   claimDue(at: Date, leaseUntil: Date, limit: number): Promise<UnknownPaymentRetryClaim[]>;
   recordUnresolved(
     reference: string,

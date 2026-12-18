@@ -13,8 +13,8 @@ export class PaymentInquiry {
     @Inject(FEE_CALCULATOR_PORT) private readonly fees: FeeCalculatorPort,
   ) {}
 
-  async inquire(billerCode: string, customerReference: string, requestedAmount?: Decimal, at = new Date()) {
-    const service = await this.catalog.getService(billerCode);
+  async inquire(billerCode: string, customerReference: string, requestedAmount?: Decimal, at = new Date(), serviceId?: string) {
+    const service = await this.catalog.getService(billerCode, serviceId);
     if (!service || !service.active) throw new NotFoundException('Biller service is unavailable');
 
     let amount: Decimal;
@@ -32,7 +32,7 @@ export class PaymentInquiry {
       amount = requestedAmount;
     }
 
-    if (!amount.isFinite() || !amount.isPositive() || amount.decimalPlaces() > 2 ||
+    if (!amount.isFinite() || !amount.gt(0) || amount.decimalPlaces() > 2 ||
         amount.lt(service.minAmount) || amount.gt(service.maxAmount)) {
       throw new BadRequestException("Amount is outside this service's configured limits");
     }

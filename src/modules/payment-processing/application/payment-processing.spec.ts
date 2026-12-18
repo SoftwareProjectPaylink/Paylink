@@ -66,6 +66,10 @@ class PaymentStoreFake implements PaymentStorePort {
     return this.history.get(reference) ?? [];
   }
 
+  async findLedgerEntries() {
+    return [];
+  }
+
   async transition(
     reference: string,
     expectedState: PaymentRecord['state'],
@@ -161,7 +165,7 @@ describe('PaymentProcessing', () => {
     };
     events = {
       publish: jest.fn().mockImplementation(async () => {
-        if (transactionDepth !== 0) throw new Error('Events must be published after commit');
+        if (transactionDepth === 0) throw new Error('Outbox writes must share the payment transaction');
       }),
     };
     service = new PaymentProcessing(
@@ -198,7 +202,7 @@ describe('PaymentProcessing', () => {
     expect(events.publish).toHaveBeenCalledWith(expect.objectContaining({
       type: 'PaymentCompleted',
       payment,
-    }));
+    }), transactionContext);
   });
 
   it('returns the original result for a duplicate idempotency key without a second hold', async () => {
@@ -228,7 +232,7 @@ describe('PaymentProcessing', () => {
     expect(events.publish).toHaveBeenCalledWith(expect.objectContaining({
       type: 'PaymentFailed',
       payment: expect.objectContaining({ reason: 'Payment exceeds the bill amount' }),
-    }));
+    }), transactionContext);
   });
 
   it('keeps funds held when the biller outcome is unknown', async () => {

@@ -13,7 +13,7 @@ import { BillerPaymentOutcome } from '../../../biller-integration/models/biller.
 import { FeeCalculatorPort, FEE_CALCULATOR_PORT } from '../../fees-commissions/domain/ports/fee-calculator.port';
 import { FraudCheckPort, FRAUD_CHECK_PORT } from '../../fraud-checks/domain/ports/fraud-check.port';
 import { DomainEventPublisher, DOMAIN_EVENT_PUBLISHER } from '../domain/ports/domain-event-publisher.port';
-import { PaymentStorePort, PAYMENT_STORE_PORT } from '../domain/ports/payment-store.port';
+import { DailyPaymentLimitExceeded, PaymentStorePort, PAYMENT_STORE_PORT } from '../domain/ports/payment-store.port';
 import {
   UNKNOWN_PAYMENT_RETRY_POLICY,
   UnknownPaymentRetryPolicy,
@@ -29,6 +29,7 @@ export interface PayBillCommand {
   agentWalletId?: string;
   idempotencyKey: string;
   billerCode: string;
+  serviceId?: string;
   customerReference: string;
   amount: Decimal;
 }
@@ -106,30 +107,54 @@ export class PaymentProcessing {
       return created.payment;
     }
 
-    const payment = created.payment;
-    const decision = await this.fraud.check(command.accountId, total, at);
+    return this.reserveAndSubmit(created.payment);
+  }
+
+  private async reserveAndSubmit(payment: PaymentRecord) {
+    const decision = await this.fraud.check(payment.accountId, payment.total,
+      new Date(payment.createdAt.getTime() - 1));
     if (!decision.passed) return this.reject(payment, decision.reason ?? 'Payment rejected');
 
     let held: PaymentRecord;
     try {
       held = await this.transactions.withTransaction(async transaction => {
-        await this.wallets.hold(command.walletId, total, payment.reference, transaction);
+        await this.wallets.hold(payment.walletId, payment.total, payment.reference, transaction);
         return this.move(payment, 'funds-held', undefined, transaction);
       });
     } catch (error) {
+      if (error instanceof DailyPaymentLimitExceeded) return this.reject(payment, 'Daily payment limit exceeded');
       if (error instanceof InsufficientFundsError) return this.reject(payment, 'Insufficient wallet funds');
       if (error instanceof WalletBlockedError) return this.reject(payment, 'Account is blocked');
       throw error;
     }
 
+    return this.submitHeld(held);
+  }
+
+  private async submitHeld(held: PaymentRecord) {
     const sent = await this.move(held, 'sent-to-biller');
     const result = await this.billers.submitPayment({
-      amount: command.amount.toFixed(2),
-      billerCode: command.billerCode,
-      paymentReference: payment.reference,
-      customerReference: command.customerReference,
+      amount: held.amount.toFixed(2),
+      billerCode: held.billerCode,
+      paymentReference: held.reference,
+      customerReference: held.customerReference,
     });
     return this.applyOutcome(sent.reference, result);
+  }
+
+  async recoverInterrupted(candidate: PaymentRecord) {
+    await this.payments.withIdempotencyLock(candidate.accountId, candidate.idempotencyKey, async () => {
+      const payment = await this.payments.findByReference(candidate.reference);
+      if (payment?.state === 'Initiated') await this.reserveAndSubmit(payment);
+      if (payment?.state === 'FundsHeld') await this.submitHeld(payment);
+      if (payment?.state === 'SentToBiller') {
+        const result = await this.billers.checkStatus({
+          billerCode: payment.billerCode,
+          paymentReference: payment.reference,
+        });
+        await this.applyOutcome(payment.reference, result);
+      }
+    });
   }
 
   async findExisting(command: PayBillCommand): Promise<PaymentRecord | undefined> {
@@ -144,87 +169,51 @@ export class PaymentProcessing {
     reasonCode?: string;
     reasonMessage?: string;
   }): Promise<PaymentRecord> {
-    let payment = await this.payments.findByReference(reference);
-    if (!payment) throw new ConflictException('Payment not found');
-    if (payment.state === 'Failed' && result.outcome === BillerPaymentOutcome.FAILED) {
-      const failedPayment = payment;
-      const reason = failedPayment.reason || result.reasonMessage || result.reasonCode || 'Biller refused payment';
-      payment = await this.transactions.withTransaction(async transaction => {
-        await this.wallets.release(
-          failedPayment.walletId,
-          failedPayment.reference,
-          { paymentState: 'Failed', reason },
-          transaction,
-        );
-        return this.move(failedPayment, 'hold-released', reason, transaction);
-      });
-      await this.publish('PaymentFailed', payment);
-      return payment;
-    }
-    if (payment.state !== 'SentToBiller' && payment.state !== 'Unknown') return payment;
+    return this.transactions.withTransaction(async transaction => {
+      const payment = await this.payments.findByReference(reference, transaction);
+      if (!payment) throw new ConflictException('Payment not found');
+      const pending = payment.state === 'SentToBiller' || payment.state === 'Unknown';
 
-    if (result.outcome === BillerPaymentOutcome.COMPLETED) {
-      const pendingPayment = payment;
-      payment = await this.transactions.withTransaction(async transaction => {
+      if (result.outcome === BillerPaymentOutcome.FAILED && (pending || payment.state === 'Failed')) {
+        const reason = payment.reason || result.reasonMessage || result.reasonCode || 'Biller refused payment';
+        const failed = payment.state === 'Failed' ? payment : await this.move(
+          payment, payment.state === 'Unknown' ? 'late-refused' : 'refused', reason, transaction,
+        );
+        await this.publish('PaymentFailed', failed, transaction);
+        await this.wallets.release(payment.walletId, reference, { paymentState: 'Failed', reason }, transaction);
+        const refunded = await this.move(failed, 'hold-released', reason, transaction);
+        await this.publish('PaymentRefunded', refunded, transaction);
+        return refunded;
+      }
+      if (!pending) return payment;
+
+      if (result.outcome === BillerPaymentOutcome.COMPLETED) {
         await this.wallets.capture(
-          pendingPayment.walletId,
-          pendingPayment.reference,
-          pendingPayment.fee,
-          pendingPayment.agentWalletId,
-          undefined,
-          transaction,
+          payment.walletId, reference, payment.fee, payment.agentWalletId, undefined, transaction,
         );
-        return this.move(
-          pendingPayment,
-          pendingPayment.state === 'Unknown' ? 'late-confirmed' : 'confirmed',
-          undefined,
-          transaction,
+        const completed = await this.move(
+          payment, payment.state === 'Unknown' ? 'late-confirmed' : 'confirmed', undefined, transaction,
         );
-      });
-      await this.publish('PaymentCompleted', payment);
-      return payment;
-    }
+        await this.publish('PaymentCompleted', completed, transaction);
+        return completed;
+      }
 
-    if (result.outcome === BillerPaymentOutcome.FAILED) {
-      const pendingPayment = payment;
-      const reason = result.reasonMessage || result.reasonCode || 'Biller refused payment';
-      payment = await this.transactions.withTransaction(async transaction => {
-        const failed = await this.move(
-          pendingPayment,
-          pendingPayment.state === 'Unknown' ? 'late-refused' : 'refused',
-          reason,
-          transaction,
-        );
-        await this.wallets.release(
-          pendingPayment.walletId,
-          pendingPayment.reference,
-          { paymentState: 'Failed', reason },
-          transaction,
-        );
-        return this.move(failed, 'hold-released', reason, transaction);
-      });
-      await this.publish('PaymentFailed', payment);
-      return payment;
-    }
-
-    if (payment.state === 'SentToBiller') {
+      if (payment.state === 'Unknown') return payment;
       const unknownSince = new Date();
-      const nextRetryAt = new Date(
-        unknownSince.getTime() + this.retryPolicy.retryAfterMinutes[0] * 60_000,
-      );
-      payment = await this.move(payment, 'timed-out', undefined, undefined, {
-        unknownSince,
-        nextRetryAt,
-      });
-    }
-    await this.publish('PaymentPending', payment);
-    return payment;
+      const nextRetryAt = new Date(unknownSince.getTime() + this.retryPolicy.retryAfterMinutes[0] * 60_000);
+      const unknown = await this.move(payment, 'timed-out', undefined, transaction, { unknownSince, nextRetryAt });
+      await this.publish('PaymentPending', unknown, transaction);
+      return unknown;
+    });
   }
 
-  private async reject(payment: PaymentRecord, reason: string): Promise<PaymentRecord> {
-    const rejected = await this.move(payment, 'rejected', reason);
-    await this.publish('PaymentRejected', rejected);
-    return rejected;
+  private async reject(payment: PaymentRecord, reason: string, transaction?: Queryable): Promise<PaymentRecord> {
+    const rejectInTransaction = async (client: Queryable) => {
+      const rejected = await this.move(payment, 'rejected', reason, client);
+      await this.publish('PaymentRejected', rejected, client);
+      return rejected;
+    };
+    return transaction ? rejectInTransaction(transaction) : this.transactions.withTransaction(rejectInTransaction);
   }
 
   private move(
@@ -249,21 +238,21 @@ export class PaymentProcessing {
       });
   }
 
-  private publish(type: PaymentDomainEvent['type'], payment: PaymentRecord) {
-    return this.events.publish({ type, payment, occurredAt: new Date() });
+  private publish(type: PaymentDomainEvent['type'], payment: PaymentRecord, transaction: Queryable) {
+    return this.events.publish({ type, payment, occurredAt: new Date() }, transaction);
   }
 
   private validate(command: PayBillCommand) {
     if (!command.accountId.trim() || !command.walletId.trim() || !command.idempotencyKey.trim() ||
         !command.billerCode.trim() || !command.customerReference.trim() ||
-        !command.amount.isFinite() || !command.amount.isPositive() || command.amount.decimalPlaces() > 2) {
+        !command.amount.isFinite() || !command.amount.gt(0) || command.amount.decimalPlaces() > 2) {
       throw new ConflictException('Invalid payment request');
     }
   }
 
   private assertSameRequest(payment: PaymentRecord, command: PayBillCommand) {
     if (payment.walletId !== command.walletId || payment.agentWalletId !== command.agentWalletId ||
-        payment.billerCode !== command.billerCode || payment.customerReference !== command.customerReference ||
+        payment.serviceId !== command.serviceId || payment.billerCode !== command.billerCode || payment.customerReference !== command.customerReference ||
         !payment.amount.eq(command.amount)) {
       throw new ConflictException('Idempotency key was already used for a different payment');
     }
@@ -271,7 +260,7 @@ export class PaymentProcessing {
 
   private assertSameCommand(existing: PayBillCommand, command: PayBillCommand) {
     if (existing.walletId !== command.walletId || existing.agentWalletId !== command.agentWalletId ||
-        existing.billerCode !== command.billerCode ||
+        existing.serviceId !== command.serviceId || existing.billerCode !== command.billerCode ||
         existing.customerReference !== command.customerReference ||
         !existing.amount.eq(command.amount)) {
       throw new ConflictException('Idempotency key was already used for a different payment');

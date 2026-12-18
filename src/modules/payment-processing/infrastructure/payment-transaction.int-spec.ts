@@ -332,7 +332,7 @@ describe('PaymentProcessing transaction boundaries', () => {
     expect(events.publish).toHaveBeenCalledWith(expect.objectContaining({
       type: 'PaymentFailed',
       payment: expect.objectContaining({ reason: refusal }),
-    }));
+    }), expect.anything());
   });
 
   it('lists Unknown payment references and Decimal totals through PaymentQuery', async () => {
@@ -526,7 +526,12 @@ describe('PaymentProcessing transaction boundaries', () => {
     expect(rolledBackBalance.availableBalance.toFixed(2)).toBe(originalBalance.availableBalance.toFixed(2));
     expect(rolledBackBalance.heldBalance.toFixed(2)).toBe(originalBalance.heldBalance.toFixed(2));
 
-    const approved = await refunds.approve(payment.reference, SUPPORT_ID, 'Approved');
+    const [approved, replay] = await Promise.all([
+      refunds.approve(payment.reference, SUPPORT_ID, 'Approved'),
+      refunds.approve(payment.reference, SUPPORT_ID, 'Approved'),
+    ]);
+    expect(replay).toEqual(approved);
+    expect((events.publish as jest.Mock).mock.calls.filter(([event]) => event.type === 'PaymentRefunded')).toHaveLength(1);
     const refundedBalance = await wallets.getBalance(WALLET_ID);
     expect(approved.status).toBe('APPROVED');
     expect(refundedBalance.availableBalance.toFixed(2)).toBe('500.00');

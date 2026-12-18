@@ -21,7 +21,7 @@ export class UnknownPaymentRetryWorker implements OnModuleInit, OnModuleDestroy 
     @Inject(UNKNOWN_PAYMENT_RETRY_QUEUE)
     private readonly queue: UnknownPaymentRetryQueuePort,
     @Inject(PaymentProcessing)
-    private readonly processing: Pick<PaymentProcessing, 'applyOutcome'>,
+    private readonly processing: Pick<PaymentProcessing, 'applyOutcome'> & Partial<Pick<PaymentProcessing, 'recoverInterrupted'>>,
     @Inject(BILLER_GATEWAY)
     private readonly billers: Pick<BillerGatewayPort, 'checkStatus'>,
     @Inject(UNKNOWN_PAYMENT_RETRY_POLICY)
@@ -39,9 +39,15 @@ export class UnknownPaymentRetryWorker implements OnModuleInit, OnModuleDestroy 
   }
 
   async runOnce(at = new Date()) {
+    if (this.queue.listInterrupted && this.processing.recoverInterrupted) {
+      for (const payment of await this.queue.listInterrupted(this.policy.batchSize)) {
+        try { await this.processing.recoverInterrupted(payment); }
+        catch (error) { this.logger.error('Interrupted payment recovery failed', error); }
+      }
+    }
     const leaseUntil = new Date(at.getTime() + this.policy.leaseSeconds * 1000);
     const claims = await this.queue.claimDue(at, leaseUntil, this.policy.batchSize);
-    for (const claim of claims) {
+    await Promise.allSettled(claims.map(async claim => {
       let result;
       try {
         // Command pattern (M3): the question "what happened to this payment?"
@@ -60,7 +66,7 @@ export class UnknownPaymentRetryWorker implements OnModuleInit, OnModuleDestroy 
           stack,
         );
         await this.recordUnresolved(claim);
-        continue;
+        return;
       }
 
       if (result.outcome === BillerPaymentOutcome.COMPLETED ||
@@ -69,7 +75,9 @@ export class UnknownPaymentRetryWorker implements OnModuleInit, OnModuleDestroy 
       } else {
         await this.recordUnresolved(claim);
       }
-    }
+    })).then(results => {
+      for (const result of results) if (result.status === 'rejected') this.logger.error(result.reason);
+    });
   }
 
   private async recordUnresolved(

@@ -4,7 +4,13 @@ export function paymentTemplate(
   state: 'Completed' | 'Failed' | 'Rejected' | 'Pending' | 'Unknown' | 'Refunded',
   reference: string,
   language: NotificationLanguage = 'ar',
+  details?: { amount: string; biller: string; reason?: string },
 ): string {
+  const suffix = details && state === 'Rejected'
+    ? (details.reason ? ' ' + details.reason : '')
+    : details && state !== 'Pending' && state !== 'Unknown'
+      ? ' ' + details.biller + ' / ' + details.amount + ' EGP' + (details.reason ? ' / ' + details.reason : '')
+      : '';
   if (language === 'en') {
     const templates = {
       Completed: `Payment ${reference} completed successfully.`,
@@ -14,7 +20,7 @@ export function paymentTemplate(
       Unknown: `Payment ${reference} is processing; please wait for confirmation.`,
       Refunded: `Payment ${reference} was refunded.`,
     };
-    return templates[state];
+    return templates[state] + suffix;
   }
   const templates = {
     Completed: `تمت عملية الدفع ${reference} بنجاح.`,
@@ -24,7 +30,7 @@ export function paymentTemplate(
     Unknown: `عملية الدفع ${reference} قيد المعالجة؛ يرجى انتظار التأكيد.`,
     Refunded: `تم استرداد مبلغ عملية الدفع ${reference}.`,
   };
-  return templates[state];
+  return templates[state] + suffix;
 }
 
 export function agentConfirmationTemplate(code: string, expiresAt: Date, language: NotificationLanguage = 'ar'): string {

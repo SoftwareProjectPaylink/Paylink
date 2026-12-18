@@ -130,6 +130,13 @@ describe('ElectrocoAdapter', () => {
     // ---------------------------------------------------------- submitPayment
     // submitPayment = "take this payment". Money moves here, so wrong answers are dangerous.
     describe('submitPayment()', () => {
+        it.each([{}, { status: 'PAID' }, { status: 'PENDING', txnId: 'EC-1' }])(
+            'keeps ambiguous HTTP 200 responses unknown', async body => {
+                jest.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(body, 200));
+                expect((await adapter.submitPayment(paymentRequest)).outcome).toBe(BillerPaymentOutcome.UNKNOWN);
+            },
+        );
+
         it('returns COMPLETED when ElectroCo says PAID, and sends the v2 body in piasters', async () => {
             const fetchSpy = jest
                 .spyOn(globalThis, 'fetch')

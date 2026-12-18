@@ -14,6 +14,7 @@ export class PostgresNotificationRepository implements NotificationRepository {
       `INSERT INTO notifications
        (id, payment_reference, user_id, channel, status, retry_count, sent_at, message)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       ON CONFLICT (id) DO UPDATE SET id=EXCLUDED.id
        RETURNING id, payment_reference, user_id, channel, status, retry_count, sent_at, message, created_at`,
       [id, record.paymentReference ?? null, record.userId, record.channel, record.status,
        record.retryCount, record.sentAt ?? null, record.message],
@@ -33,7 +34,7 @@ export class PostgresNotificationRepository implements NotificationRepository {
       `UPDATE notifications
        SET status = $2, retry_count = $3
        WHERE id = $1`,
-      [id, retryCount >= 3 ? 'UNDELIVERED' : 'FAILED', retryCount],
+      [id, retryCount >= 4 ? 'UNDELIVERED' : 'FAILED', retryCount],
     );
   }
 

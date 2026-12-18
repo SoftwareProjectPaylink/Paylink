@@ -44,7 +44,7 @@ export class PaymentsController {
     const quote = await this.inquiry.inquire(
       body.billerCode,
       body.customerReference,
-      body.amount ? new Decimal(body.amount) : undefined,
+      body.amount ? new Decimal(body.amount) : undefined, undefined, body.serviceId,
     );
     return {
       amount: quote.amount.toFixed(2),
@@ -65,6 +65,7 @@ export class PaymentsController {
     return this.confirmations.issue({
       agentAccountId: actor.id,
       customerAccountId: body.customerAccountId.toLowerCase(),
+      serviceId: body.serviceId?.toLowerCase(),
       billerCode: body.billerCode,
       customerReference: body.customerReference,
       amount: new Decimal(body.amount),
@@ -98,6 +99,7 @@ export class PaymentsController {
       walletId,
       agentWalletId,
       idempotencyKey: body.idempotencyKey,
+      serviceId: body.serviceId?.toLowerCase(),
       billerCode: body.billerCode,
       customerReference: body.customerReference,
       amount,
@@ -105,7 +107,7 @@ export class PaymentsController {
     const previous = await this.processing.findExisting(command);
     if (previous) return this.present(previous);
 
-    const quote = await this.inquiry.inquire(body.billerCode, body.customerReference, amount);
+    const quote = await this.inquiry.inquire(body.billerCode, body.customerReference, amount, undefined, body.serviceId);
     if (!quote.amount.eq(amount)) throw new ConflictException('Bill amount changed; run a new inquiry');
     if (actor.type === 'agent') {
       await this.confirmations.consume({
@@ -113,6 +115,7 @@ export class PaymentsController {
         code: body.confirmationCode!,
         agentAccountId: actor.id,
         customerAccountId: accountId,
+        serviceId: body.serviceId?.toLowerCase(),
         billerCode: body.billerCode,
         customerReference: body.customerReference,
         amount,
@@ -131,7 +134,18 @@ export class PaymentsController {
     const payment = await this.query.findByReference(reference);
     if (!payment) throw new ConflictException('Payment not found');
     this.assertCanRead(payment.accountId, actor);
-    return { payment: this.present(payment), history: await this.query.findHistory(reference) };
+    return {
+      payment: this.present(payment),
+      history: await this.query.findHistory(reference),
+      ledgerEntries: (await this.query.findLedgerEntries(reference)).map(entry => ({
+        walletId: entry.walletId,
+        bucket: entry.bucket,
+        entryType: entry.entryType,
+        amount: entry.amount.toFixed(2),
+        createdAt: entry.createdAt,
+        reason: entry.reason,
+      })),
+    };
   }
 
   @Get(':reference')

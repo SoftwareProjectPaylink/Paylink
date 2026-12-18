@@ -61,7 +61,7 @@ describe('Accounts API (PostgreSQL)', () => {
 
   beforeEach(async () => {
     const account = await request('/accounts', 201, undefined,
-      { name: 'Customer', phone: '+2011' + serial++ });
+      { name: 'Customer', phone: '+2011' + serial++, password: 'TestPassword1!' });
     id = account.id;
     wallet = account.walletId;
     expect(account.verificationLevel).toBe('basic');
@@ -72,12 +72,23 @@ describe('Accounts API (PostgreSQL)', () => {
     expect(account).toMatchObject({ id, walletId: wallet, dailyLimit: '5000.00', status: 'active' });
     expect(await request('/wallets/' + wallet + '/balance', 200, id))
       .toEqual({ availableBalance: '0.00', heldBalance: '0.00' });
-    await request('/accounts', 409, undefined, { name: 'Other', phone: account.phone });
-    await request('/accounts', 409, undefined, { name: 'Other', phone: account.phone.replace('+20', '0') });
-    await request('/accounts', 400, undefined, { name: ' ', phone: 'invalid' });
-    await request('/accounts', 400, undefined, { name: 'Name', phone: '+201012345678', type: 'admin' });
+    await request('/accounts', 409, undefined, { name: 'Other', phone: account.phone, password: 'TestPassword1!' });
+    await request('/accounts', 409, undefined, { name: 'Other', phone: account.phone.replace('+20', '0'), password: 'TestPassword1!' });
+    await request('/accounts', 400, undefined, { name: ' ', phone: 'invalid', password: 'TestPassword1!' });
+    await request('/accounts', 400, undefined, { name: 'Name', phone: '+201012345678', password: 'TestPassword1!', type: 'admin' });
+    await request('/auth/login', 401, undefined, { phone: account.phone, password: 'WrongPassword1!' });
+    await request('/auth/login', 200, undefined, { phone: account.phone, password: 'TestPassword1!' });
+    await request('/accounts/staff', 201, admin, {
+      name: 'Support Staff',
+      phone: '+2015' + serial++,
+      password: 'StaffPassword1!',
+      role: 'support',
+    });
     expect((await db.query('SELECT action FROM audit_log WHERE entity_id=$1', [id])).rows)
-      .toEqual([{ action: 'account.register' }]);
+      .toEqual(expect.arrayContaining([
+        { action: 'account.register' },
+        { action: 'auth.login' },
+      ]));
     expect((await db.query('SELECT action FROM audit_log WHERE entity_id=$1', [wallet])).rows)
       .toEqual([{ action: 'wallet.create' }]);
   });
@@ -219,7 +230,7 @@ describe('Accounts API (PostgreSQL)', () => {
   });
 
   it('recovers from a real PostgreSQL deadlock without duplicating committed writes', async () => {
-    const other = await request('/accounts', 201, undefined, { name: 'Other', phone: '+2011' + serial++ });
+    const other = await request('/accounts', 201, undefined, { name: 'Other', phone: '+2011' + serial++, password: 'TestPassword1!' });
     let ready = 0;
     let unlock!: () => void;
     const barrier = new Promise<void>(resolve => { unlock = resolve; });
@@ -258,7 +269,7 @@ describe('Accounts API (PostgreSQL)', () => {
       .mockRejectedValueOnce(new Error('audit unavailable'));
     const phone = '+2012' + serial++;
     try {
-      await request('/accounts', 500, undefined, { name: 'Rollback', phone });
+      await request('/accounts', 500, undefined, { name: 'Rollback', phone, password: 'TestPassword1!' });
       const accountId = spy.mock.calls[0][0].entityId;
       for (const sql of ['SELECT id FROM accounts WHERE id=$1',
         'SELECT id FROM wallets WHERE account_id=$1', 'SELECT id FROM audit_log WHERE entity_id=$1']) {
@@ -322,7 +333,7 @@ describe('Accounts API (PostgreSQL)', () => {
     const missing = randomUUID();
     await request('/accounts/' + missing, 404, support);
     expect((await statuses.getStatus(missing)).exists).toBe(false);
-    const other = await request('/accounts', 201, undefined, { name: 'Other', phone: '+2011' + serial++ });
+    const other = await request('/accounts', 201, undefined, { name: 'Other', phone: '+2011' + serial++, password: 'TestPassword1!' });
     await request(path + '/balance', 403, other.id);
     await request(path + '/transactions', 403, other.id);
     await request('/accounts/' + id, 403, other.id);

@@ -45,28 +45,24 @@ export class RefundRequests {
 
   async approve(paymentReference: string, approvedBy: string, reason: string): Promise<RefundRequestRecord> {
     if (!reason.trim()) throw new ConflictException('Approval reason is required');
-    const request = await this.requests.find(paymentReference);
-    if (!request) throw new ConflictException('Refund request not found');
-    if (request.status === 'APPROVED') return request;
+    return this.transactions.withTransaction(async transaction => {
+      const request = await this.requests.find(paymentReference, transaction);
+      if (!request) throw new ConflictException('Refund request not found');
+      if (request.status === 'APPROVED') return request;
 
-    const payment = await this.payments.findByReference(paymentReference);
-    if (!payment || payment.state !== 'Completed') {
-      throw new ConflictException('Only completed payments can be refunded');
-    }
-    const approved = await this.transactions.withTransaction(async transaction => {
-      await this.wallets.refund(paymentReference, {
-        paymentState: 'Completed',
-        approvedBy,
-        reason,
+      const payment = await this.payments.findByReference(paymentReference, transaction);
+      if (!payment || payment.state !== 'Completed') {
+        throw new ConflictException('Only completed payments can be refunded');
+      }
+      await this.wallets.refund(paymentReference, { paymentState: 'Completed', approvedBy, reason }, transaction);
+      const approved = await this.requests.approve(paymentReference, approvedBy, reason, transaction);
+      await this.events.publish({
+        type: 'PaymentRefunded',
+        payment,
+        occurredAt: new Date(),
+        details: { requestedBy: request.requestedBy, approvedBy, reason },
       }, transaction);
-      return this.requests.approve(paymentReference, approvedBy, reason, transaction);
+      return approved;
     });
-    await this.events.publish({
-      type: 'PaymentRefunded',
-      payment,
-      occurredAt: new Date(),
-      details: { requestedBy: request.requestedBy, approvedBy, reason },
-    });
-    return approved;
   }
 }

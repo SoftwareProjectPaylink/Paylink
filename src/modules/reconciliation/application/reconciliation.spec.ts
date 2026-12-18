@@ -23,13 +23,13 @@ function payment(state: 'Completed' | 'Failed' | 'Unknown') {
 
 describe('settlement reconciliation', () => {
   it('rejects missing headers, non-decimal amounts and empty CSV files', () => {
-    expect(parseSettlementCsv('')).toEqual([]);
+    expect(() => parseSettlementCsv('')).toThrow();
     expect(() => parseSettlementCsv(
       'biller_reference,paylink_reference,status\nEC-1,PAY-1,PAID',
     )).toThrow(/biller_reference,paylink_reference,amount,status/);
     expect(() => parseSettlementCsv(
       'biller_reference,paylink_reference,amount,status\nEC-1,PAY-1,not-a-decimal,PAID',
-    )).toThrow(/Invalid argument/);
+    )).toThrow(/Invalid or duplicate/);
   });
 
   it('parses settlement CSV amounts as Decimal', () => {
@@ -44,6 +44,7 @@ describe('settlement reconciliation', () => {
     const query: PaymentQueryPort = {
       findByReference: async () => payment('Failed'),
       findHistory: async () => [],
+      findLedgerEntries: async () => [],
       listUnknownPayments: async () => [],
     };
     const commands: PaymentCommandsPort = {
@@ -51,9 +52,9 @@ describe('settlement reconciliation', () => {
     };
     const engine = new ReconciliationMatchingEngine(query, commands);
 
-    const result = await engine.match([
-      { billerReference: 'EC-1', paylinkReference: 'PAY-1', amount: new Decimal('352.50'), status: 'PAID' },
-    ]);
+    const result = await engine.apply(await engine.plan([
+      { billerReference: 'EC-1', paylinkReference: 'PAY-1', amount: new Decimal('350.00'), status: 'PAID' },
+    ], 'ELECTROCO', '2026-12-16', false));
 
     expect(result).toEqual([
       expect.objectContaining({
@@ -68,6 +69,7 @@ describe('settlement reconciliation', () => {
     const query: PaymentQueryPort = {
       findByReference: async () => payment('Unknown'),
       findHistory: async () => [],
+      findLedgerEntries: async () => [],
       listUnknownPayments: async () => [],
     };
     let outcome;
@@ -79,9 +81,9 @@ describe('settlement reconciliation', () => {
     };
     const engine = new ReconciliationMatchingEngine(query, commands);
 
-    await engine.match([
-      { billerReference: 'EC-1', paylinkReference: 'PAY-1', amount: new Decimal('352.50'), status: 'PAID' },
-    ]);
+    await engine.apply(await engine.plan([
+      { billerReference: 'EC-1', paylinkReference: 'PAY-1', amount: new Decimal('350.00'), status: 'PAID' },
+    ], 'ELECTROCO', '2026-12-16', false));
 
     expect(outcome).toEqual({
       reference: 'PAY-1',
@@ -89,10 +91,31 @@ describe('settlement reconciliation', () => {
     });
   });
 
+  it.each([
+    ['AQUACO', '2026-12-16', '350.00'],
+    ['ELECTROCO', '2026-12-17', '350.00'],
+    ['ELECTROCO', '2026-12-16', '1.00'],
+  ])('holds funds on a settlement mismatch (%s, %s, %s)', async (biller, date, amount) => {
+    const query = { findByReference: async () => payment('Unknown'), findHistory: jest.fn(), findLedgerEntries: jest.fn(),
+      listUnknownPayments: jest.fn() };
+    const commands = { applyBillerOutcome: jest.fn() };
+    const engine = new ReconciliationMatchingEngine(query, commands);
+    const result = await engine.apply(await engine.plan([{ billerReference: 'B', paylinkReference: 'P',
+      amount: new Decimal(amount), status: 'PAID' }], biller, date, true));
+    expect(result[0].result).toBe('MISMATCH');
+    expect(commands.applyBillerOutcome).not.toHaveBeenCalled();
+    expect(query.listUnknownPayments).not.toHaveBeenCalled();
+  });
+
+  it.each(['header', 'B,P,1,PENDING', 'B,P,1,PAID\nB,P,1,FAILED', 'B,P,1,PAID\nB,Q,1,PAID', 'B,P,10000000000000000,PAID'])('rejects incomplete or ambiguous settlement data', data => {
+    expect(() => parseSettlementCsv('biller_reference,paylink_reference,amount,status\n' + data)).toThrow();
+  });
+
   it('marks an explicitly known Unknown payment failed when missing from the file', async () => {
     const query: PaymentQueryPort = {
       findByReference: async () => payment('Unknown'),
       findHistory: async () => [],
+      findLedgerEntries: async () => [],
       listUnknownPayments: async () => [
         { reference: 'PAY-1', amount: new Decimal('352.50') },
       ],
@@ -106,7 +129,7 @@ describe('settlement reconciliation', () => {
     };
     const engine = new ReconciliationMatchingEngine(query, commands);
 
-    await engine.match([]);
+    await engine.apply(await engine.plan([], 'ELECTROCO', '2026-12-16', true));
 
     expect(outcome).toEqual({
       reference: 'PAY-1',
@@ -117,3 +140,4 @@ describe('settlement reconciliation', () => {
     });
   });
 });
+

@@ -5,6 +5,8 @@ import { AUDIT_PORT, AuditPort } from '../../../common/audit/audit.port';
 import { Queryable } from '../../../common/db/queryable';
 import { TransactionService } from '../../../common/db/transaction.service';
 import { configuredDecimal, FeeStrategyFactory } from '../domain/fee-strategy.factory';
+import type { Pool } from 'pg';
+import { PG_POOL } from '../../../common/db/db.tokens';
 
 type Setting = { key: string; value: string; updated_by: string; updated_at: Date };
 type FeeRule = { id: string; billerCode: string; strategy: string; params: Record<string, unknown>; active: boolean };
@@ -19,7 +21,8 @@ const editableSettings = new Set(['commission_rate', 'agent_commission_percent',
 @Injectable()
 export class AdminConfiguration {
   constructor(private readonly tx: TransactionService, private readonly factory: FeeStrategyFactory,
-    @Inject(AUDIT_PORT) private readonly audit: AuditPort) {}
+    @Inject(AUDIT_PORT) private readonly audit: AuditPort,
+    @Inject(PG_POOL) private readonly pool: Pool) {}
 
   private async authorize(db: Queryable, actor: string) {
     const { rows } = await db.query("SELECT id FROM accounts WHERE id=$1 AND type='admin' AND status='active' FOR SHARE", [actor]);
@@ -55,7 +58,7 @@ export class AdminConfiguration {
     try { decimal = configuredDecimal(value); } catch { throw new BadRequestException('Invalid setting value'); }
     if ((key === 'commission_rate' && decimal.gt('1')) ||
         (key === 'agent_commission_percent' && decimal.gt('100')) ||
-        (key === 'biller_timeout_seconds' && !decimal.isInteger())) {
+        (key === 'biller_timeout_seconds' && (!decimal.isInteger() || decimal.lt(1) || decimal.gt(2147483)))) {
       throw new BadRequestException('Setting outside its permitted range');
     }
     if (key.includes('limit') || key.startsWith('single_payment_')) {
@@ -88,6 +91,7 @@ export class AdminConfiguration {
     try { this.factory.create(body); } catch (error) {
       throw new BadRequestException((error as Error).message);
     }
+
     return this.change(actor, 'fee-rule.update', 'fee-rule', id, body.reason, async db => {
       const { rows } = await db.query('SELECT ' + ruleColumns + ' FROM fee_rules WHERE id=$1 FOR UPDATE', [id]);
       if (!rows.length) throw new NotFoundException('Fee rule not found');
@@ -95,6 +99,65 @@ export class AdminConfiguration {
       const result = await db.query('UPDATE fee_rules SET strategy=$2,params=$3::jsonb,active=$4 WHERE id=$1 RETURNING ' + ruleColumns,
         [id, body.strategy, JSON.stringify(body.params), body.active]);
       return { old, next: result.rows[0] as FeeRule };
+    });
+  }
+
+  async dailyTotals(date: string, actor: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(new Date(date + 'T00:00:00Z').getTime())) {
+      throw new BadRequestException('Invalid settlement date');
+    }
+    return this.tx.withTransaction(async db => {
+      await this.authorize(db, actor);
+      const { rows } = await db.query(`
+        SELECT COUNT(*)::int AS payments,
+          COALESCE(SUM(total),0)::text AS payment_total,
+          COALESCE(SUM(fee),0)::text AS fees,
+          COALESCE(SUM(CASE WHEN state='Failed' OR state='Refunded' THEN 1 ELSE 0 END),0)::int AS failures
+        FROM payments
+        WHERE (created_at AT TIME ZONE 'Africa/Cairo')::date=$1::date`, [date]);
+      const failuresByBiller = await db.query(`
+        SELECT biller_code,COUNT(*)::int AS failures FROM payments
+        WHERE (created_at AT TIME ZONE 'Africa/Cairo')::date=$1::date
+          AND state IN ('Failed','Refunded') GROUP BY biller_code`, [date]);
+      const commissions = await db.query(`
+        SELECT COALESCE(SUM(commission_amount),0)::text AS paid FROM commissions
+        WHERE (created_at AT TIME ZONE 'Africa/Cairo')::date=$1::date`, [date]);
+      await this.audit.record({
+        actor, action: 'admin.daily-totals.view', entityType: 'report',
+        entityId: date, reason: 'Daily totals review', metadata: { date },
+      }, db);
+      return {
+        date,
+        payments: (rows[0] as { payments?: number } | undefined)?.payments ?? 0,
+        paymentTotal: (rows[0] as { payment_total?: string } | undefined)?.payment_total ?? '0.00',
+        feesEarned: (rows[0] as { fees?: string } | undefined)?.fees ?? '0.00',
+        commissionsPaid: (commissions.rows[0] as { paid?: string } | undefined)?.paid ?? '0.00',
+        failures: (rows[0] as { failures?: number } | undefined)?.failures ?? 0,
+        failuresByBiller: failuresByBiller.rows as Array<{ biller_code: string; failures: number }>,
+      };
+    });
+  }
+
+  async auditLog(actor: string, filters: {
+    action?: string; entityType?: string; entityId?: string; page: number; limit: number;
+  }) {
+    return this.tx.withTransaction(async db => {
+      await this.authorize(db, actor);
+      const offset = (filters.page - 1) * filters.limit;
+      const { rows } = await db.query(`
+        SELECT id,actor,action,entity_type AS "entityType",entity_id AS "entityId",
+          reason,metadata,occurred_at AS "occurredAt"
+        FROM audit_log
+        WHERE ($1::text IS NULL OR action ILIKE '%' || $1 || '%')
+          AND ($2::text IS NULL OR entity_type=$2)
+          AND ($3::text IS NULL OR entity_id=$3)
+        ORDER BY occurred_at DESC,id DESC LIMIT $4 OFFSET $5`,
+      [filters.action ?? null, filters.entityType ?? null, filters.entityId ?? null, filters.limit, offset]);
+      await this.audit.record({
+        actor, action: 'audit-log.search', entityType: 'audit-log',
+        entityId: 'search', reason: 'Audit log search', metadata: filters,
+      }, db);
+      return rows;
     });
   }
 

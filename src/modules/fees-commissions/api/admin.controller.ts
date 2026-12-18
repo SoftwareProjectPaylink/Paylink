@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Actor, ActorGuard, CurrentActor, Roles } from '../../../common/auth/actor.guard';
 import { AdminConfiguration } from '../application/admin-configuration';
@@ -43,5 +43,29 @@ export class AdminController {
   @ApiOperation({ summary: 'Edit a promotion with inclusive start and end times' })
   promotion(@Param('id', ParseUUIDPipe) id: string, @Body() body: PromotionDto, @CurrentActor() actor: Actor) {
     return this.config.promotion(id, body, actor.id);
+  }
+
+  @Get('daily-totals')
+  @ApiOperation({ summary: 'View audited daily payment, fee, commission and failure totals' })
+  dailyTotals(@Query('date') date: string, @CurrentActor() actor: Actor) {
+    return this.config.dailyTotals(date, actor.id);
+  }
+
+  @Get('audit-log')
+  @ApiOperation({ summary: 'Search immutable audit entries' })
+  auditLog(
+    @Query('action') action: string | undefined,
+    @Query('entityType') entityType: string | undefined,
+    @Query('entityId') entityId: string | undefined,
+    @Query('page') pageText: string | undefined,
+    @Query('limit') limitText: string | undefined,
+    @CurrentActor() actor: Actor,
+  ) {
+    const page = pageText ? Number(pageText) : 1;
+    const limit = limitText ? Number(limitText) : 20;
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+      throw new BadRequestException('Invalid pagination');
+    }
+    return this.config.auditLog(actor.id, { action, entityType, entityId, page, limit });
   }
 }

@@ -1,9 +1,10 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { BILLER_CONFIG, BillerConfig } from '../biller.config';
 import { mapTopupnetError } from '../error-mapping';
 import { BillerPaymentOutcome, BillerPaymentResult } from '../models/biller.models';
 import { BILLER_RESULT_LISTENER, BillerResultListener } from '../ports/biller-result-listener.port';
+import { TOPUPNET_CALLBACK_STORE, TopupnetCallbackStorePort } from './topupnet-callback-store.port';
 
 // What happened to a callback. The controller turns this into an HTTP answer.
 export enum CallbackHandling {
@@ -32,6 +33,7 @@ export class TopupnetCallbackHandler {
     constructor(
         @Inject(BILLER_CONFIG) private readonly config: BillerConfig,
         @Inject(BILLER_RESULT_LISTENER) private readonly listener: BillerResultListener,
+        @Optional() @Inject(TOPUPNET_CALLBACK_STORE) private readonly store?: TopupnetCallbackStorePort,
     ) {}
 
     // rawBody   = the EXACT text received (not re-created from an object).
@@ -56,6 +58,10 @@ export class TopupnetCallbackHandler {
             this.logger.log(`Duplicate callback for ${body.reference} ignored (first was ${previous})`);
             return CallbackHandling.DUPLICATE;
         }
+        if (this.store) {
+            const reserved = await this.store.reserve(body.reference, body.status);
+            if (!reserved) return CallbackHandling.DUPLICATE;
+        }
         // Remember BEFORE the await. Two callbacks arriving at the same moment
         // would otherwise both pass the check above.
         this.processed.set(body.reference, body.status);
@@ -67,8 +73,10 @@ export class TopupnetCallbackHandler {
             // M2 failed: forget the reference so TopUpNet's retry (or the
             // re-query scheduler) can try again, then let the error go up.
             this.processed.delete(body.reference);
+            if (this.store) await this.store.fail(body.reference);
             throw error;
         }
+        if (this.store) await this.store.complete(body.reference, body.status, body);
         return CallbackHandling.ACCEPTED;
     }
 

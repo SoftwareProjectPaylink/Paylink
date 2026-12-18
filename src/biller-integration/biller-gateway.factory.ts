@@ -68,11 +68,11 @@ export class BillerGatewayRouter implements BillerGatewayPort {
 
 // Builds the real gateway: the router with the three adapters, wrapped in TimeoutBillerGateway.
 // The wrapper is the ONLY place that times out (reason code TIMEOUT, outcome UNKNOWN for payments).
-export function createBillerGateway(config: BillerConfig): BillerGatewayPort {
+export function createBillerGateway(config: BillerConfig, configuredSeconds?: () => Promise<number>): BillerGatewayPort {
     const router = new BillerGatewayRouter({
         [BILLER_CODES.ELECTROCO]: new ElectrocoAdapter(config),
         [BILLER_CODES.AQUACO]: new AquacoAdapter(config),
         [BILLER_CODES.TOPUPNET]: new TopupnetAdapter(config),
     });
-    return new TimeoutBillerGateway(router, config.timeoutSeconds);
+    return new TimeoutBillerGateway(router, config.timeoutSeconds, configuredSeconds);
 }

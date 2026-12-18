@@ -63,6 +63,7 @@ describe('RefundRequests', () => {
       findByIdempotencyKey: jest.fn(),
       createOrGet: jest.fn(),
       findTransitionsByReference: jest.fn(),
+      findLedgerEntries: jest.fn().mockResolvedValue([]),
       transition: jest.fn(),
     };
     refunds = {
@@ -98,7 +99,7 @@ describe('RefundRequests', () => {
     };
     events = {
       publish: jest.fn().mockImplementation(async () => {
-        if (transactionDepth !== 0) throw new Error('Events must be published after commit');
+        if (transactionDepth === 0) throw new Error('Outbox writes must share the payment transaction');
       }),
     };
     service = new RefundRequests(payments, refunds, wallets, events, transactions);

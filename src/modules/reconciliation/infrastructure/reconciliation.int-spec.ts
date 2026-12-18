@@ -1,63 +1,78 @@
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+
 import { runner } from 'node-pg-migrate';
 import { Pool } from 'pg';
 import { testDatabaseUrl } from '../../../common/db/test-database';
+import { ReconciliationService } from '../application/reconciliation.service';
+import { PostgresSettlementFileAdapter } from './adapters/postgres-settlement-file.adapter';
 import { PostgresReconciliationRepository } from './adapters/postgres-reconciliation.repository';
 
 jest.setTimeout(30000);
 
-describe('Postgres reconciliation repository', () => {
+describe('Durable settlement reconciliation', () => {
   let db: Pool;
-  let fileId: string;
+  const billerCode = 'RECON_' + randomUUID().slice(0, 8).toUpperCase();
+  const date = '2026-12-16';
+  const files: string[] = [];
 
   beforeAll(async () => {
-    await runner({
-      databaseUrl: testDatabaseUrl(process.env.DATABASE_URL),
-      dir: path.resolve(__dirname, '../../../../migrations'),
-      direction: 'up',
-      migrationsTable: 'pgmigrations',
-      log: () => undefined,
-    });
-    db = new Pool({ connectionString: testDatabaseUrl(process.env.DATABASE_URL) });
-    await db.query(
-      `INSERT INTO billers(id,code,name,integration_style,is_active)
-       VALUES ('40000000-0000-4000-8000-000000000001','RECON_CO','Recon Co','REST',true)
-       ON CONFLICT (code) DO NOTHING`,
-    );
-    fileId = '50000000-0000-4000-8000-000000000001';
-    await db.query(
-      `INSERT INTO settlement_files(id,biller_id,file_name,settlement_date,status)
-       SELECT $1,id,$2,$3,'RECEIVED'
-       FROM billers WHERE code='RECON_CO'
-       ON CONFLICT (file_name) DO NOTHING`,
-      [fileId, 'recon-2026-12-16.csv', '2026-12-16'],
-    );
+    const databaseUrl = testDatabaseUrl(process.env.DATABASE_URL);
+    await runner({ databaseUrl, dir: path.resolve(__dirname, '../../../../migrations'),
+      direction: 'up', migrationsTable: 'pgmigrations', log: () => undefined });
+    db = new Pool({ connectionString: databaseUrl });
+    await db.query(`INSERT INTO billers(id,code,name,integration_style,is_active)
+      VALUES ($1,$2,'Recon Co','REST',true)`, [randomUUID(), billerCode]);
   });
 
   afterAll(async () => {
-    await db?.end();
+    if (!db) return;
+    try {
+      await db.query('DELETE FROM settlement_files WHERE file_name=ANY($1::text[])', [files]);
+      await db.query('DELETE FROM billers WHERE code=$1', [billerCode]);
+    } finally {
+      await db.end();
+    }
   });
 
-  it('stores a MISMATCH reconciliation record', async () => {
-    const repository = new PostgresReconciliationRepository(db);
-    await repository.saveRecord({
-      id: '60000000-0000-4000-8000-000000000001',
-      settlementFileId: fileId,
-      billerReference: 'EC-FAILED',
-      amount: '352.50',
-      billerStatus: 'PAID',
-      result: 'MISMATCH',
-      notes: 'PayLink payment is in Failed state',
-      createdAt: new Date(),
-    });
-    const result = await db.query(
-      'SELECT payment_reference,result,notes FROM reconciliation_records WHERE id=$1',
-      ['60000000-0000-4000-8000-000000000001'],
-    );
-    expect(result.rows[0]).toEqual({
-      payment_reference: null,
-      result: 'MISMATCH',
-      notes: 'PayLink payment is in Failed state',
-    });
+  function service() {
+    const query = { findByReference: jest.fn(), findHistory: jest.fn(), findLedgerEntries: jest.fn(), listUnknownPayments: jest.fn() };
+    const commands = { applyBillerOutcome: jest.fn() };
+    return { query, commands, instance: new ReconciliationService(new PostgresSettlementFileAdapter(db),
+      new PostgresReconciliationRepository(db), query, commands) };
+  }
+
+  it('persists unmatched references, returns identical concurrent reports, and rejects a changed source', async () => {
+    const fileName = randomUUID() + '.csv';
+    files.push(fileName);
+    const input = { billerCode, settlementDate: date, fileName, csvContent:
+      'biller_reference,paylink_reference,amount,status\nEXTERNAL,UNRECOGNIZED,12.34,PAID' };
+    const [first, duplicate] = await Promise.all([service().instance.run(input), service().instance.run(input)]);
+    expect(first).toEqual(duplicate);
+    const restarted = service();
+    expect(await restarted.instance.run({ ...input, csvContent: undefined })).toEqual(first);
+    expect(restarted.query.findByReference).not.toHaveBeenCalled();
+    const report = await restarted.instance.report(fileName);
+    expect(report).toHaveLength(1);
+    expect(report[0]).toMatchObject({ billerReference: 'EXTERNAL', paylinkReference: 'UNRECOGNIZED',
+      amount: '12.34', billerStatus: 'PAID', result: 'MISMATCH' });
+    const persisted = await db.query('SELECT payment_reference FROM reconciliation_records WHERE id=$1', [report[0].id]);
+    expect(persisted.rows[0].payment_reference).toBeNull();
+    await expect(restarted.instance.run({ ...input, csvContent: input.csvContent.replace('12.34', '12.35') }))
+      .rejects.toThrow('Conflicting settlement');
+  });
+
+  it('keeps a single authoritative close and preserves its original content', async () => {
+    const adapter = new PostgresSettlementFileAdapter(db);
+    const fileName = randomUUID() + '.csv';
+    const record = { id: randomUUID(), fileName, billerCode, settlementDate: date, status: 'RECEIVED' as const, complete: true };
+    files.push(fileName);
+    await adapter.save(record, 'original');
+    const other = randomUUID() + '.csv';
+    files.push(other);
+    await expect(adapter.save({ ...record, id: randomUUID(), fileName: other }, 'conflict'))
+      .rejects.toThrow('Conflicting settlement');
+    expect((await new PostgresSettlementFileAdapter(db).find(fileName))?.csvContent).toBe('original');
   });
 });
+

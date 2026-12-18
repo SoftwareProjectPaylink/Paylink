@@ -1,7 +1,7 @@
 services:
   app:
     environment:
-      NODE_ENV: ${LOAD_NODE_ENV:-production}
+      NODE_ENV: ${LOAD_NODE_ENV:-development}
       DB_POOL_MAX: ${DB_POOL_MAX:-10}
   k6:
     image: grafana/k6:1.8.2

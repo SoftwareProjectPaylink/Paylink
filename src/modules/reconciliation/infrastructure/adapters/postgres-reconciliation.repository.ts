@@ -1,60 +1,48 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { PG_POOL } from '../../../../common/db/db.tokens';
 import {
-  ReconciliationRecord,
-  ReconciliationRepository,
+  PlannedLine, ReconciliationRecord, ReconciliationRepository,
 } from '../../domain/reconciliation-repository.port';
 
 @Injectable()
 export class PostgresReconciliationRepository implements ReconciliationRepository {
   constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
 
-  async saveRecord(record: ReconciliationRecord): Promise<ReconciliationRecord> {
+  async savePlan(fileId: string, lines: PlannedLine[]): Promise<PlannedLine[]> {
     const { rows } = await this.pool.query(
-      `INSERT INTO reconciliation_records
-       (id, settlement_file_id, payment_reference, result, notes)
-       VALUES ($1,$2,$3,$4,$5)
-       RETURNING id, settlement_file_id, payment_reference, result, notes, created_at`,
-      [record.id || randomUUID(), record.settlementFileId, record.paylinkReference ?? null,
-       record.result, record.notes],
+      `UPDATE settlement_files SET reconciliation_plan=COALESCE(reconciliation_plan, $2::jsonb)
+       WHERE id=$1 RETURNING reconciliation_plan`, [fileId, JSON.stringify(lines)],
     );
-    return this.map(rows[0] as Record<string, unknown>);
+    return rows[0].reconciliation_plan;
+  }
+
+  async finish(fileId: string, lines: PlannedLine[]): Promise<void> {
+    // A concurrent replay can publish only one complete report. An insert failure rolls the status back.
+    await this.pool.query(
+      `WITH processed AS (
+         UPDATE settlement_files SET status='PROCESSED' WHERE id=$1 AND status='RECEIVED' RETURNING id
+       )
+       INSERT INTO reconciliation_records (id, settlement_file_id, payment_reference, reported_reference,
+         biller_reference, amount, biller_status, result, notes, row_number)
+       SELECT gen_random_uuid(), processed.id,
+         CASE WHEN (entry->>'linkedPayment')::boolean THEN entry->>'paylinkReference' END,
+         entry->>'paylinkReference', entry->>'billerReference', (entry->>'amount')::numeric,
+         entry->>'billerStatus', entry->>'result', entry->>'notes', ordinal
+       FROM processed CROSS JOIN jsonb_array_elements($2::jsonb) WITH ORDINALITY AS lines(entry, ordinal)`,
+      [fileId, JSON.stringify(lines)],
+    );
   }
 
   async findByFileName(fileName: string): Promise<ReconciliationRecord[]> {
     const { rows } = await this.pool.query(
-      `SELECT r.id, r.settlement_file_id, r.payment_reference, r.result, r.notes, r.created_at,
-              '' AS biller_reference, '' AS amount, '' AS biller_status
-       FROM reconciliation_records r
-       JOIN settlement_files f ON f.id = r.settlement_file_id
-       WHERE f.file_name = $1
-       ORDER BY r.created_at ASC`,
-      [fileName],
+      `SELECT r.id, r.settlement_file_id AS "settlementFileId",
+              COALESCE(r.reported_reference, r.payment_reference) AS "paylinkReference",
+              COALESCE(r.biller_reference,'') AS "billerReference", COALESCE(r.amount::text,'') AS amount,
+              COALESCE(r.biller_status,'') AS "billerStatus", r.result, r.notes, r.created_at AS "createdAt"
+       FROM reconciliation_records r JOIN settlement_files f ON f.id=r.settlement_file_id
+       WHERE f.file_name=$1 ORDER BY r.row_number NULLS LAST, r.created_at, r.id`, [fileName],
     );
-    return (rows as Record<string, unknown>[]).map((row) => this.map(row));
-  }
-
-  async markProcessed(fileName: string): Promise<void> {
-    await this.pool.query(
-      `UPDATE settlement_files SET status='PROCESSED', received_at=clock_timestamp()
-       WHERE file_name=$1`,
-      [fileName],
-    );
-  }
-
-  private map(row: Record<string, unknown>): ReconciliationRecord {
-    return {
-      id: row.id as string,
-      settlementFileId: row.settlement_file_id as string,
-      paylinkReference: (row.payment_reference as string | null) ?? undefined,
-      billerReference: (row.biller_reference as string) || '',
-      amount: (row.amount as string) || '',
-      billerStatus: (row.biller_status as string) || '',
-      result: row.result as ReconciliationRecord['result'],
-      notes: row.notes as string,
-      createdAt: row.created_at as Date,
-    };
+    return rows;
   }
 }

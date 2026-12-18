@@ -18,6 +18,47 @@ export class RegisterDto {
   @Transform(trim)
   @Matches(/^(?:\+20|0)1[0125]\d{8}$/)
   phone!: string;
+
+  @ApiProperty({ description: 'At least 8 characters with a letter and a digit' })
+  @Transform(trim)
+  @IsString()
+  @Matches(/^(?=.*[A-Za-z])(?=.*\d).{8,128}$/)
+  password!: string;
+}
+
+export class LoginDto {
+  @ApiProperty()
+  @Transform(trim)
+  @Matches(/^(?:\+20|0)1[0125]\d{8}$/)
+  phone!: string;
+
+  @ApiProperty()
+  @Transform(trim)
+  @IsString()
+  @Matches(/.{1,128}/)
+  password!: string;
+}
+
+export class CreateStaffDto {
+  @ApiProperty()
+  @Transform(trim)
+  @IsString()
+  @Matches(/\S/)
+  name!: string;
+
+  @ApiProperty()
+  @Transform(trim)
+  @Matches(/^(?:\+20|0)1[0125]\d{8}$/)
+  phone!: string;
+
+  @ApiProperty()
+  @Transform(trim)
+  @Matches(/^(?=.*[A-Za-z])(?=.*\d).{8,128}$/)
+  password!: string;
+
+  @ApiProperty({ enum: ['agent', 'support', 'admin'] })
+  @IsIn(['agent', 'support', 'admin'])
+  role!: 'agent' | 'support' | 'admin';
 }
 
 export class ReasonDto {
