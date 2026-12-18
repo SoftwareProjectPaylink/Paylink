@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed; requires team review.
+Accepted on 18 December 2026.
 
 ## Context
 
@@ -52,5 +52,5 @@ The architecture does not provide independent service scaling in Phase 1.
 ## Related decisions
 
 - [ADR 0002 — Hexagonal ports and adapters](0002-hexagonal-ports-and-adapters.md)
-- [ADR 0003 — Data ownership](003-data-ownership.md)
+- [ADR 0003 — Data ownership](0003-data-ownership.md)
 - [Architecture declaration](../design/architecture_declaration.md)

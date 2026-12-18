@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed; requires team review.
+Accepted on 18 December 2026.
 
 ## Context
 
@@ -47,5 +47,5 @@ not an implied guarantee of the current publisher.
 ## Related decisions
 
 - [ADR 0001 — Modular monolith architecture](0001-modular-monolith.md)
-- [ADR 0003 — Data ownership](003-data-ownership.md)
+- [ADR 0003 — Data ownership](0003-data-ownership.md)
 - [Architecture declaration](../design/architecture_declaration.md)

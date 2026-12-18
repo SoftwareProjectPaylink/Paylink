@@ -77,4 +77,4 @@ Risks include malformed configuration, contract drift and future fee algorithms
 requiring a factory/schema extension. Validate configuration, run port and
 integration tests, and review the biller-change diff. Track the existing
 commission-persistence and concrete-service boundary gaps during integration.
-[Data ownership decision](adr/003-data-ownership.md).
+[Data ownership decision](adr/0003-data-ownership.md).

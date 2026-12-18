@@ -253,7 +253,7 @@ pool wait time and ledger-scan latency in the later load test.
 
 The decision and ten-line comparison of READ COMMITTED with row locks,
 SERIALIZABLE with retry and atomic conditional updates are recorded in
-[ADR 3](adr/0003-data-ownership.md#hard-case-4-evidence-p6-2026-12-15).
+[ADR 3](adr/archive/0003-data-ownership-v1-superseded.md#hard-case-4-evidence-p6-2026-12-15).
 An atomic balance update would introduce stored money state and require
 a design change. All writers must retain the wallet lock protocol.
 M2 must map InsufficientFundsError to Rejected through its payment lifecycle.

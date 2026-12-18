@@ -1,8 +1,8 @@
-# ADR 2: How modules communicate
+# ADR 0004 — How modules communicate
 
 ## Status
 
-Proposed; requires team review.
+Accepted on 18 December 2026.
 
 ## Context
 

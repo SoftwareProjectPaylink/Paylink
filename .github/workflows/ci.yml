@@ -86,19 +86,24 @@ jobs:
 
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Set the repository variable DEPLOY_RUNNER to the label of the self-hosted runner (team laptop)
+    # that keeps the stack running. Without it the stack is deployed on a throwaway GitHub VM.
     runs-on: ${{ vars.DEPLOY_RUNNER || 'ubuntu-latest' }}
     needs: docker
     steps:
+      - name: Warn when deploying on a throwaway runner
+        if: runner.environment == 'github-hosted'
+        run: echo "::warning::DEPLOY_RUNNER is not set; this deploy is discarded when the job ends."
       - uses: actions/checkout@v4
-      - name: Deploy stack locally
-        run: docker compose up -d --build
-      - name: Wait for application health
+        with:
+          fetch-depth: 0
+      - name: Deploy stack locally and check health
+        run: sh scripts/deploy.sh 60
+      - name: Roll back to the previous commit if the deploy failed
+        if: failure()
         run: |
-          for i in $(seq 1 60); do
-            if curl --fail --silent --show-error http://localhost:3000/health; then
-              exit 0
-            fi
-            sleep 3
-          done
-          docker compose logs
-          exit 1
+          previous="${{ github.event.before }}"
+          if [ -z "$previous" ] || [ "$previous" = "0000000000000000000000000000000000000000" ]; then
+            echo "No previous commit to roll back to"; exit 1
+          fi
+          sh scripts/rollback.sh "$previous"

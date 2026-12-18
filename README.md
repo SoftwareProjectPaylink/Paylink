@@ -390,28 +390,40 @@ The branch protection workflow is documented in [the workflow and branch section
 
 ## Deployment and Rollback
 
-Deploy a known-good stack:
+Deploy (build, start, health check) with one command:
 
 ```bash
-docker compose up -d --build
-curl --fail http://localhost:3000/health
+sh scripts/deploy.sh
 ```
 
-Rollback to a previous source commit:
+The pipeline runs the same script on every push to `main`. **Set the repository variable
+`DEPLOY_RUNNER` to the label of your self-hosted runner (the team laptop)** so the stack stays running there;
+without it the deploy runs on a throwaway GitHub VM and the workflow prints a warning.
+
+Rollback is automatic in the pipeline: if the deploy is unhealthy, the job checks out the previous
+commit (`github.event.before`) and redeploys it. Manually:
 
 ```bash
-git checkout <previous-known-good-commit>
-docker compose up -d --build
-curl --fail http://localhost:3000/health
+sh scripts/rollback.sh <previous-known-good-commit>
 ```
 
-If a migration is incompatible, migrate down carefully:
+Migrations are not reverted by a rollback. If the older code cannot run on the newer schema, revert one
+migration at a time and check health after each step:
 
 ```bash
 npm run migrate:down
+sh scripts/wait-healthy.sh
 ```
 
-Run only one migration at a time and verify `/health` after each step.
+### Run modes
+
+- `docker compose up` (the supported way): PostgreSQL, RabbitMQ, the app and the three mock billers.
+  `PAYLINK_USE_FAKE_INTEGRATIONS=true` here only means development mode with mock SMS, email and push
+  providers. Wallet, catalog, payments, fees and billers use the real PostgreSQL and mock-biller adapters.
+  `NODE_ENV` must stay `development` or `test` while it is true.
+- Business-rule settings (retry minutes, agent confirmation, limits) are read from the environment, with the
+  values of the brief as defaults (`src/modules/payment-processing/infrastructure/policy-config.ts`).
+- Running with `npm run start:dev` outside Docker needs the variables from `.env.example`.
 
 ## Project Evidence
 
@@ -429,7 +441,9 @@ Run only one migration at a time and verify `/health` after each step.
 
 ## Current Limitations
 
-- Notification webhook URLs must be supplied for real external delivery.
+- Notification webhook URLs must be supplied for real external delivery; the Compose stack uses mock providers.
+- The NetCo daily batch biller is optional in the brief and is not implemented.
+- Notifications and Reconciliation consume broker events inside the app process (see ADR 0004), not as separate containers.
 - Production notification providers are configurable webhooks, not vendor-specific SDK integrations.
 - RabbitMQ is supported, but the live broker service was not tested against a multi-node cluster.
 - External biller providers require separate credentials and contracts.

@@ -1,12 +1,13 @@
 services:
   rabbitmq:
+    restart: unless-stopped
     image: rabbitmq:3-management
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
     healthcheck:
       test: ["CMD-SHELL", "rabbitmq-diagnostics -q ping"]
       interval: 5s
@@ -14,6 +15,7 @@ services:
       retries: 20
 
   db:
+    restart: unless-stopped
     image: postgres:16-alpine
     command: ["postgres", "-c", "max_connections=300"]
     environment:
@@ -21,7 +23,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-paylink_dev}
       POSTGRES_DB: ${POSTGRES_DB:-paylink}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -31,11 +33,15 @@ services:
       retries: 10
 
   app:
+    restart: unless-stopped
     build: .
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       PORT: 3000
       PAYLINK_JWT_SECRET: ${PAYLINK_JWT_SECRET:-development-jwt-secret-change-in-production}
+      # "Fake integrations" only means: development mode with mock SMS/email/push providers.
+      # Wallet, catalog, payments, fees and the three billers use the real PostgreSQL and mock-biller
+      # adapters. NODE_ENV must stay development/test while this is true (guard in app.module.ts).
       PAYLINK_USE_FAKE_INTEGRATIONS: ${PAYLINK_USE_FAKE_INTEGRATIONS:-true}
       DATABASE_URL: postgresql://${POSTGRES_USER:-paylink}:${POSTGRES_PASSWORD:-paylink_dev}@db:5432/${POSTGRES_DB:-paylink}
       PAYLINK_FAKE_WALLET_MAP: ${PAYLINK_FAKE_WALLET_MAP:-}
@@ -76,6 +82,12 @@ services:
       ELECTROCO_API_SECRET: ${ELECTROCO_API_SECRET:-dev-electroco-secret}
     ports:
       - "3000:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
     depends_on:
       db:
         condition: service_healthy
@@ -88,8 +100,9 @@ services:
       mock-topupnet:
         condition: service_healthy
 
-  # Phase 2: add mock-electroco, mock-aquaco, mock-topupnet services here.
+  # Mock billers (contract in docs/integration/mock-contracts.md).
   mock-electroco:
+    restart: unless-stopped
     build: ./mocks/electroco
     environment:
       PORT: 4001
@@ -103,6 +116,7 @@ services:
       retries: 10
   
   mock-aquaco:
+    restart: unless-stopped
     build: ./mocks/aquaco
     environment:
       PORT: 4002
@@ -115,6 +129,7 @@ services:
       retries: 10
 
   mock-topupnet:
+    restart: unless-stopped
     build: ./mocks/topupnet
     environment:
       CALLBACK_SECRET: ${CALLBACK_SECRET:-dev-secret}
