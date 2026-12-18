@@ -12,9 +12,7 @@ import { fakePaymentIntegrationProviders } from './modules/payment-processing/in
 import { PaymentProcessingModule } from './modules/payment-processing/payment-processing.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { DOMAIN_EVENT_PUBLISHER } from './modules/payment-processing/domain/ports/domain-event-publisher.port';
-import { ObservingDomainEventPublisher } from './modules/notifications/application/observing-domain-event-publisher';
 import { ReconciliationModule } from './modules/reconciliation/reconciliation.module';
-import { BrokerDomainEventPublisher } from './modules/notifications/application/broker-domain-event-publisher';
 import { CATALOG_QUERY_PORT } from './modules/biller-catalog/domain/ports/catalog-query.port';
 import { AGENT_CONFIRMATION_NOTIFICATION_PORT } from './modules/payment-processing/domain/ports/agent-payment-confirmation.port';
 import { PostgresWalletAccessAdapter } from './modules/payment-processing/infrastructure/adapters/postgres-wallet-access.adapter';
@@ -27,6 +25,7 @@ import {
   AGENT_CONFIRMATION_POLICY,
   CUSTOMER_DIRECTORY_PORT,
 } from './modules/payment-processing/domain/ports/agent-payment-confirmation.port';
+import { agentConfirmationPolicyFromEnv, unknownPaymentRetryPolicyFromEnv } from './modules/payment-processing/infrastructure/policy-config';
 import { PostgresCustomerDirectoryAdapter } from './modules/payment-processing/infrastructure/adapters/postgres-customer-directory.adapter';
 
 const fakePaymentEnabled = process.env.PAYLINK_USE_FAKE_INTEGRATIONS === 'true';
@@ -51,45 +50,15 @@ function paymentModules() {
     PostgresCustomerDirectoryAdapter,
     { provide: CUSTOMER_DIRECTORY_PORT, useExisting: PostgresCustomerDirectoryAdapter },
   ];
-  const commonFraudAndRetryProviders: Provider[] = fakePaymentEnabled
-    ? [
-      PostgresAccountBlockAdapter,
-      { provide: ACCOUNT_BLOCK_PORT, useExisting: PostgresAccountBlockAdapter },
-      PostgresFraudPolicyAdapter,
-      { provide: FRAUD_POLICY_PORT, useExisting: PostgresFraudPolicyAdapter },
-      {
-        provide: UNKNOWN_PAYMENT_RETRY_POLICY,
-        useValue: {
-          retryAfterMinutes: [1, 5, 15],
-          pollIntervalMs: 5000,
-          leaseSeconds: 30,
-          batchSize: 10,
-        },
-      },
-      {
-        provide: AGENT_CONFIRMATION_POLICY,
-        useValue: { codeDigits: 6, expirySeconds: 300, maxFailedAttempts: 3 },
-      },
-    ]
-    : [
-      PostgresAccountBlockAdapter,
-      { provide: ACCOUNT_BLOCK_PORT, useExisting: PostgresAccountBlockAdapter },
-      PostgresFraudPolicyAdapter,
-      { provide: FRAUD_POLICY_PORT, useExisting: PostgresFraudPolicyAdapter },
-      {
-        provide: UNKNOWN_PAYMENT_RETRY_POLICY,
-        useValue: {
-          retryAfterMinutes: [1, 5, 15],
-          pollIntervalMs: 5000,
-          leaseSeconds: 30,
-          batchSize: 10,
-        },
-      },
-      {
-        provide: AGENT_CONFIRMATION_POLICY,
-        useValue: { codeDigits: 6, expirySeconds: 300, maxFailedAttempts: 3 },
-      },
-    ];
+  // One list for both modes: the policies come from the environment (see policy-config.ts).
+  const commonFraudAndRetryProviders: Provider[] = [
+    PostgresAccountBlockAdapter,
+    { provide: ACCOUNT_BLOCK_PORT, useExisting: PostgresAccountBlockAdapter },
+    PostgresFraudPolicyAdapter,
+    { provide: FRAUD_POLICY_PORT, useExisting: PostgresFraudPolicyAdapter },
+    { provide: UNKNOWN_PAYMENT_RETRY_POLICY, useFactory: () => unknownPaymentRetryPolicyFromEnv() },
+    { provide: AGENT_CONFIRMATION_POLICY, useFactory: () => agentConfirmationPolicyFromEnv() },
+  ];
   const providers: Provider[] = fakePaymentEnabled
     ? fakePaymentIntegrationProviders().filter(
       provider => !(
@@ -103,13 +72,9 @@ function paymentModules() {
     )
     : [];
   providers.push(...postgresProviders, ...commonFraudAndRetryProviders);
-  const brokerEnabled = process.env.PAYLINK_USE_BROKER === 'true';
-  if (fakePaymentEnabled) {
-    providers.push({
-      provide: DOMAIN_EVENT_PUBLISHER,
-      useExisting: brokerEnabled ? BrokerDomainEventPublisher : ObservingDomainEventPublisher,
-    });
-  }
+  // DOMAIN_EVENT_PUBLISHER comes from NotificationsModule (the transactional outbox) in every mode. The outbox
+  // writes the event inside the payment transaction and delivers it after commit, to RabbitMQ when
+  // PAYLINK_USE_BROKER=true and in-process otherwise. Publishing straight from the transaction deadlocked.
   const paymentModule = PaymentProcessingModule.register({
     imports: [
       NotificationsModule,

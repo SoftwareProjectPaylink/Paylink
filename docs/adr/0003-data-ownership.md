@@ -1,134 +1,109 @@
-# ADR-3: Data Ownership in the Modular Monolith
+# ADR 0003 — Data ownership
 
 ## Status
 
-Superseded by [ADR 3 — Data ownership](003-data-ownership.md) on 2026-12-15.
-The original decision was accepted on 2026-12-13. This revision retains the
-earlier discussion and P6 measurements.
+Accepted on 13 December 2026, revised on 15 December 2026.
+Supersedes [the first version of this ADR](archive/0003-data-ownership-v1-superseded.md).
 
 ## Context
 
-PayLink is a modular monolith with the following modules:
-- **Accounts and Wallet**: Customer accounts, wallets, ledger entries
-- **Fees and Commissions**: Fee rules, promotions, commission records
-- **Payments**: Payment processing, life cycle management
-- **Biller Integration**: Adapters for ElectroCo, AquaCo, TopUpNet, NetCo
-- **Notifications**: SMS, email, push notifications
-- **Fraud Checks**: Velocity rules, limits, blocks
+PayLink uses one PostgreSQL database. Its modules are
+Accounts and Wallet, Biller Catalog, Payment Processing, Biller Integration,
+Fees and Commissions, Notifications, Fraud and Reconciliation. Phase 2 introduces
+event-driven behavior around Notifications, Fraud and Reconciliation, with
+Notifications/Reconciliation extractable as services.
 
-Each module must own its data with clear boundaries. Data crossing module boundaries must use defined ports (TypeScript interfaces).
+M1 wallet/fee tables exist. Other schemas are integration contracts in this
+checkout. Ledger movements, fee allocation, commission and audit commit atomically.
+
+## Decision drivers
+
+Money correctness through transactions, locking and idempotency. Extractable
+Notifications/Reconciliation services. Testability through ports and PostgreSQL.
+Biller changes confined to Biller Integration and configuration.
+Delivery within three weeks.
+
+## Options considered
+
+| Option | Benefits | Costs |
+|---|---|---|
+| A. Shared schema, unrestricted table access | Simple joins and transactions, low initial effort | Schema coupling complicates ownership, testing and extraction |
+| B. One database, module-owned tables, ports, one integration migration for cross-module foreign keys | Local transactions, explicit boundaries, independent testing | Contract and migration coordination |
+| C. Separate database/schema per module, no cross-module foreign keys | Stronger separation, extraction path | Separate databases require distributed consistency and operations. Separate schemas retain database coupling and need access controls |
 
 ## Decision
 
-Each database table is owned by exactly one module:
+Choose B. Each table has one owner, and other modules access its data through
+ports. Foreign keys enforce integrity. Transaction-aware owner ports share a
+PostgreSQL client for atomic work. Network calls execute outside money transactions.
 
-| Table | Owning Module | Access Pattern |
-|-------|--------------|----------------|
-| `accounts` | Accounts and Wallet | Payment processing reads account status via `AccountStatusPort` |
-| `wallets` | Accounts and Wallet | Payment processing reads balance via `WalletOperationsPort` |
-| `ledger_entries` | Accounts and Wallet | Append-only; other modules write via `WalletOperationsPort` |
-| `holds` | Accounts and Wallet | Payment processing updates status via `WalletOperationsPort` |
-| `topups` | Accounts and Wallet | Agent/admin queries via repository |
-| `account_blocks` | Accounts and Wallet | Fraud checks queries via `AccountStatusPort` |
-| `fee_rules` | Fees and Commissions | Payment processing queries via `FeeCalculatorPort` |
-| `fee_promotions` | Fees and Commissions | Payment processing queries via `FeeCalculatorPort` |
-| `app_settings` | Fees and Commissions | All modules read via config service |
-| `commissions` | Fees and Commissions | Payment processing writes via `WalletOperationsPort` |
-| `payments` | Payments | Biller Integration writes via payment repository |
-| `payment_transitions` | Payments | Internal tracking |
-| `notifications` | Notifications | Payments writes via event, Notifications reads |
-| `audit_log` | Accounts and Wallet (shared) | Every module writes via `AuditPort` |
+Owners read their tables. External access uses these ports. Proposed ports
+require integration.
+
+| Table or table group | Owning module | External readers and interface |
+|---|---|---|
+| accounts, account_blocks | Accounts and Wallet | Payment Processing/Fraud through AccountStatusPort |
+| wallets, ledger_entries, holds, topups | Accounts and Wallet | Payment Processing through WalletOperationsPort. History through owner APIs |
+| fee_rules, fee_promotions | Fees and Commissions | Payment Processing through FeeCalculatorPort |
+| app_settings | Fees and Commissions | FeeCalculatorPort for commission, AccountStatusPort for daily limits, proposed SettingsPort for other consumers |
+| commissions | Fees and Commissions | Admin/Reconciliation through proposed CommissionQueryPort |
+| audit_log | M1 shared audit foundation | Support through proposed AuditQueryPort. Every module appends through AuditPort |
+| billers, services | Biller Catalog | Payment Processing/Biller Integration through proposed BillerCatalogPort |
+| bill_inquiries, payments, payment_transitions, idempotency_keys, refund_requests | Payment Processing | Support/Fraud/Reconciliation through proposed PaymentQueryPort |
+| notifications | Notifications | Support through proposed NotificationQueryPort |
+| settlement_files, reconciliation_records | Reconciliation | Support through proposed ReconciliationQueryPort |
+| Fraud storage, schema pending | Fraud | Payment Processing through proposed FraudCheckPort |
+
+Biller Integration exposes BillerGatewayPort. Notification and reconciliation
+consumers build owned state from versioned payment events.
+
+### Integration foreign keys
+
+Add these contracts in one integration migration after agreeing parent keys and
+types. Counterpart column names remain provisional.
+
+| Source | Referenced key |
+|---|---|
+| payments.account_id, payments.wallet_id, optional payments.agent_wallet_id | accounts.id, wallets.id, wallets.id respectively |
+| payments.service_id | services.id |
+| holds.payment_ref, commissions.payment_ref | payments.reference, with a unique parent reference |
+| fee_rules.biller_code, fee_promotions.biller_code | billers.code, with a unique parent code |
+| notifications.payment_ref, optional reconciliation_records.payment_ref | payments.reference while sharing the database |
+
+P3 already created commissions.agent_wallet_id → wallets.id. Validate that
+existing constraint during integration. ledger_entries.payment_ref includes
+top-ups and adjustments, so a payment foreign key requires a separate typed link.
+Reconciliation retains unmatched external references with a nullable payment link.
+
+Late dependencies permit independent development while schemas, UUID types and
+references settle. Check existing references, fixtures and parent-row creation
+order before validation. New constraints restrict deletion to preserve history.
+During service extraction, replace consumer-to-payment constraints with event
+identifiers and owned snapshots.
 
 ## Consequences
 
-### Hard case 4 evidence (P6, 2026-12-15)
+**Positive.** Atomic money/audit updates, replaceable port implementations,
+isolated tests, adapter-based biller additions and extractable event consumers.
 
-The PostgreSQL integration suite
-`src/modules/accounts-wallet/infrastructure/wallet-concurrency.int-spec.ts`
-uses the production GuardedWallet, WalletWriter and transaction helper.
-Each batch verifies N distinct PostgreSQL backend PIDs and READ COMMITTED.
-All transactions meet a start barrier before acquiring the wallet lock.
-The test-only naive baseline omits that lock and adds a second barrier after
-all balance reads, forcing an unsafe interleaving without timing sleeps.
-Each hold requests 10.01 EGP against funding of K times that amount.
+**Negative.** Shared database failure and deployment coupling, port/migration
+coordination, constraint removal during extraction and hot-wallet lock queues.
 
-| Implementation | N | K | Successful | InsufficientFundsError | Available EGP | Held EGP | Batch ms |
-|---|---|---|---|---|---|---|---|
-| Naive | 2 | 1 | 2 | 0 | -10.01 | 20.02 | 19 |
-| Naive | 20 | 7 | 20 | 0 | -130.13 | 200.20 | 44 |
-| Naive | 100 | 37 | 100 | 0 | -630.63 | 1001.00 | 169 |
-| Wallet lock | 2 | 1 | 1 | 1 | 0.00 | 10.01 | 13 |
-| Wallet lock | 20 | 7 | 7 | 13 | 0.00 | 70.07 | 80 |
-| Wallet lock | 100 | 37 | 37 | 63 | 0.00 | 370.37 | 384 |
+## Risks and mitigations
 
-These are observed results from one local Docker PostgreSQL 16 run.
-Batch time covers the start barrier and database work and excludes fixture
-creation and post-run verification. The artificial baseline barrier and
-different committed work make these timings unsuitable for ranking throughput.
-The suite also checks every AVAILABLE ledger prefix, paired hold legs, raw
-ledger sums, hold/audit counts, duplicate keys and simultaneous same-reference
-replay. Two identical calls return equal results with one hold, two ledger legs
-and one hold audit. The existing production lock passed without a code change.
-M2 owns mapping InsufficientFundsError to the payment state Rejected.
+- **Concurrent spending.** P6 funded 1, 7 and 37 holds of 10.01 EGP against
+  2, 20 and 100 simultaneous connections. The naive baseline overspent.
+  FOR UPDATE accepted exactly the funded counts, leaving zero available.
+  Under READ COMMITTED, lock before a separate ledger read and retain the
+  lock through commit. Retain concurrency tests and short transactions.
+  Throughput requires the separate one-minute load test.
+- **Boundary drift.** WalletWriter currently persists commission rows directly,
+  and daily-limit access uses a concrete Fees service. Align these paths with
+  transaction-aware commission and settings ports during integration.
+- **Integration and extraction failures.** Validate references and test
+  transactions/replay in PostgreSQL. Introduce durable event publication,
+  deduplication and reconciliation before extracting consumers.
 
-The concurrency comparison in ten lines follows.
-
-1. READ COMMITTED gives each statement a fresh snapshot of committed rows.
-2. Every wallet debit must acquire its wallet anchor lock before reading funds.
-3. FOR UPDATE makes competing holders of that wallet wait until transaction end.
-4. A separate ledger query after lock acquisition sees the previous holder's commit.
-5. The lock spans the funds check, paired ledger inserts and transactional audit.
-6. After K committed holds, subsequent callers see insufficient available funds and roll back.
-7. Without the lock, concurrent checks can approve the same money despite distinct unique references.
-8. SERIALIZABLE detects unsafe dependencies, adding monitoring overhead and whole-transaction retries under contention.
-9. Atomic conditional balance updates offer a shorter check but require a stored balance and ledger reconciliation.
-10. Wallet locks preserve ledger-only balances, with hot-wallet queueing and ledger-scan cost as history grows.
-
-The atomic-update alternative would require a design change because M1 stores
-no balance column. Inserting ledger rows after a conditional SUM without
-serialization retains the race. Wallet locking assumes every writer follows
-the same protocol and the check uses a separate statement after acquiring
-the lock. Biller network calls belong outside the wallet transaction.
-The test container permits 150 connections for the 100-connection experiment.
-Production pool configuration is independent of that test capacity.
-PostgreSQL documents the relevant snapshot and locking behavior.
-[Transaction isolation](https://www.postgresql.org/docs/16/transaction-iso.html)
-and [explicit locking](https://www.postgresql.org/docs/16/explicit-locking.html).
-
-### Positive
-1. **Clear boundaries**: Adding a new biller (ElectroCo v2) only modifies Biller Integration
-2. **Testability**: Other modules use in-memory fakes of ports
-3. **Concurrency safety**: All money operations go through Accounts and Wallet
-4. **Audit consistency**: Every money movement has an audit record in same transaction
-
-### Negative
-1. **More ports**: M2 (Payments) must depend on M1 public interfaces
-2. **Potential performance**: Cross-module queries require port implementation
-3. **Migration complexity**: Foreign keys across modules need careful ordering
-
-### Neutral
-1. **Database remains single**: No distributed transaction issues
-2. **PostgreSQL handles**: Referential integrity at database level
-
-## Alternatives Considered
-
-### Option A: Shared Tables per Module
-Allow Payments to store its own `payment_ref` column in `ledger_entries`.
-
-**Rejected because**: Would duplicate payment reference logic, risk inconsistency between payment and ledger entries.
-
-### Option B: Full Event-Driven Architecture
-Payments publishes events, Wallets consumes, etc.
-
-**Rejected because**: Phase 1 requires modular monolith; events can be added in Phase 2.
-
-### Option C: Database Views for Cross-Module Queries
-Create views like `wallet_with_balance` for Payments to read.
-
-**Rejected because**: Complicates balance computation and may miss idempotency guarantees.
-
-## Related
-
-- [ADR 0001: Modular Monolith Architecture](./0001-modular-monolith.md)
-- [ADR 0002: Hexagonal Ports and Adapters](./0002-hexagonal-ports-and-adapters.md)
-- [Project Context: Module Ownership](./PROJECT_CONTEXT.md)
+P6 evidence is in
+[the concurrency suite](../../src/modules/accounts-wallet/infrastructure/wallet-concurrency.int-spec.ts)
+and [the quality analysis](../m1_design_critique.md).

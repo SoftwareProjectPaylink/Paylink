@@ -156,7 +156,7 @@ are ready. Its operation order is as follows.
 ledger_entries.payment_ref includes top-up and adjustment references. Linking
 every such value to payments would require a separate typed payment link.
 The ownership policy and provisional integration list are in
-[ADR 3](../docs/adr/003-data-ownership.md).
+[ADR 3](../docs/adr/0003-data-ownership.md).
 
 ## Validation completed
 
